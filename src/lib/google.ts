@@ -1,0 +1,221 @@
+// Lightweight native-fetch Google OAuth2 + Gmail + Calendar + Sheets REST helpers
+// Avoids installing the heavy ~100MB googleapis SDK (keeps builds fast on 8GB RAM laptops)
+
+const GOOGLE_SCOPES = [
+  "openid",
+  "email",
+  "profile",
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/gmail.send",
+  "https://www.googleapis.com/auth/calendar.events",
+  "https://www.googleapis.com/auth/spreadsheets",
+];
+
+export function getGoogleRedirectUri(requestOrigin?: string): string {
+  if (process.env.GOOGLE_REDIRECT_URI) {
+    return process.env.GOOGLE_REDIRECT_URI;
+  }
+  const base =
+    process.env.NEXT_PUBLIC_APP_URL ||
+    requestOrigin ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "") ||
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "") ||
+    "http://localhost:3000";
+  return `${base.replace(/\/$/, "")}/api/integrations/google/callback`;
+}
+
+export function buildGoogleAuthUrl(state: string, requestOrigin?: string): string {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const redirectUri = getGoogleRedirectUri(requestOrigin);
+
+  if (!clientId) {
+    throw new Error("GOOGLE_CLIENT_ID is not configured.");
+  }
+
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    access_type: "offline",
+    prompt: "consent",
+    scope: GOOGLE_SCOPES.join(" "),
+    state,
+  });
+
+  return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+}
+
+export async function exchangeGoogleCode(
+  code: string,
+  requestOrigin?: string
+): Promise<{
+  access_token: string;
+  refresh_token?: string;
+  expires_in: number;
+  scope: string;
+}> {
+  const clientId = process.env.GOOGLE_CLIENT_ID!;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET!;
+  const redirectUri = getGoogleRedirectUri(requestOrigin);
+
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code",
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Google token exchange failed (${res.status}).`);
+  }
+  return res.json();
+}
+
+export async function refreshGoogleAccessToken(refreshToken: string): Promise<string> {
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      refresh_token: refreshToken,
+      client_id: process.env.GOOGLE_CLIENT_ID!,
+      client_secret: process.env.GOOGLE_CLIENT_SECRET!,
+      grant_type: "refresh_token",
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Google token refresh failed (${res.status}).`);
+  }
+  const data = (await res.json()) as { access_token: string };
+  return data.access_token;
+}
+
+export async function fetchGoogleUserEmail(accessToken: string): Promise<string | null> {
+  const res = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) return null;
+  const data = (await res.json()) as { email?: string };
+  return data.email ?? null;
+}
+
+export interface GmailMessageSummary {
+  id: string;
+  threadId: string;
+  from: string;
+  to: string;
+  subject: string;
+  date: string;
+  snippet: string;
+  direction: "outbound" | "inbound";
+  isBounce: boolean;
+}
+
+function getHeader(headers: Array<{ name: string; value: string }>, name: string): string {
+  return headers.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? "";
+}
+
+export async function syncGmailMessages(
+  accessToken: string,
+  expectedSender = "contact@twopencils.design",
+  maxResults = 30
+): Promise<GmailMessageSummary[]> {
+  const q = encodeURIComponent(`newer_than:14d`);
+  const listRes = await fetch(
+    `https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=${maxResults}&q=${q}`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  if (!listRes.ok) {
+    throw new Error(`Gmail list messages failed (${listRes.status}).`);
+  }
+  const listData = (await listRes.json()) as { messages?: Array<{ id: string; threadId: string }> };
+  const items = listData.messages ?? [];
+  const results: GmailMessageSummary[] = [];
+
+  for (const item of items) {
+    const msgRes = await fetch(
+      `https://gmail.googleapis.com/gmail/v1/users/me/messages/${item.id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (!msgRes.ok) continue;
+    const msg = (await msgRes.json()) as {
+      id: string;
+      threadId: string;
+      snippet?: string;
+      payload?: { headers?: Array<{ name: string; value: string }> };
+    };
+    const headers = msg.payload?.headers ?? [];
+    const from = getHeader(headers, "From");
+    const to = getHeader(headers, "To");
+    const subject = getHeader(headers, "Subject");
+    const date = getHeader(headers, "Date");
+    const isOutbound = from.toLowerCase().includes(expectedSender.toLowerCase());
+    const isBounce =
+      from.toLowerCase().includes("mailer-daemon") ||
+      subject.toLowerCase().includes("delivery status notification") ||
+      subject.toLowerCase().includes("undeliverable");
+
+    results.push({
+      id: msg.id,
+      threadId: msg.threadId,
+      from,
+      to,
+      subject,
+      date,
+      snippet: msg.snippet ?? "",
+      direction: isOutbound ? "outbound" : "inbound",
+      isBounce,
+    });
+  }
+
+  return results;
+}
+
+export async function readGoogleSheetRows(
+  accessToken: string,
+  spreadsheetId: string,
+  range: string
+): Promise<string[][]> {
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) {
+    throw new Error(`Google Sheets read failed (${res.status}).`);
+  }
+  const data = (await res.json()) as { values?: string[][] };
+  return data.values ?? [];
+}
+
+export async function createGoogleCalendarEvent(
+  accessToken: string,
+  event: {
+    summary: string;
+    description?: string;
+    startIso: string;
+    endIso: string;
+    attendeeEmail?: string;
+  }
+): Promise<{ id: string; htmlLink?: string; hangoutLink?: string }> {
+  const res = await fetch("https://www.googleapis.com/calendar/v3/calendars/primary/events", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      summary: event.summary,
+      description: event.description ?? "",
+      start: { dateTime: event.startIso, timeZone: "Asia/Kolkata" },
+      end: { dateTime: event.endIso, timeZone: "Asia/Kolkata" },
+      attendees: event.attendeeEmail ? [{ email: event.attendeeEmail }] : undefined,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Google Calendar event creation failed (${res.status}).`);
+  }
+  return res.json();
+}

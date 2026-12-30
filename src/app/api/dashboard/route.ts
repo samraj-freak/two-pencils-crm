@@ -1,0 +1,272 @@
+import { NextRequest, NextResponse } from "next/server";
+import { requireAuth } from "@/lib/supabase/auth-context";
+import { calculateAnalyticsRates } from "@/lib/domain";
+import { toISTDateKey } from "@/lib/utils";
+
+export const dynamic = "force-dynamic";
+
+function resolveDateRange(range: string | null, startParam: string | null, endParam: string | null) {
+  const now = new Date();
+  const todayIST = toISTDateKey(now);
+  const startOfDay = (ymd: string) => new Date(`${ymd}T00:00:00+05:30`);
+  const endOfDay = (ymd: string) => new Date(`${ymd}T23:59:59.999+05:30`);
+
+  if (range === "custom" && startParam && endParam) {
+    return { from: startOfDay(startParam), to: endOfDay(endParam) };
+  }
+  if (range === "yesterday") {
+    const y = new Date(now.getTime() - 86400000);
+    const yKey = toISTDateKey(y);
+    return { from: startOfDay(yKey), to: endOfDay(yKey) };
+  }
+  if (range === "7d") {
+    const d = new Date(now.getTime() - 6 * 86400000);
+    return { from: startOfDay(toISTDateKey(d)), to: endOfDay(todayIST) };
+  }
+  if (range === "30d") {
+    const d = new Date(now.getTime() - 29 * 86400000);
+    return { from: startOfDay(toISTDateKey(d)), to: endOfDay(todayIST) };
+  }
+  if (range === "last_month") {
+    const [yr, mo] = todayIST.split("-").map(Number);
+    const prevMo = mo === 1 ? 12 : mo - 1;
+    const prevYr = mo === 1 ? yr - 1 : yr;
+    const lastDay = new Date(prevYr, prevMo, 0).getDate();
+    return {
+      from: startOfDay(`${prevYr}-${String(prevMo).padStart(2, "0")}-01`),
+      to: endOfDay(`${prevYr}-${String(prevMo).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`),
+    };
+  }
+  if (range === "this_month") {
+    const [yr, mo] = todayIST.split("-");
+    return { from: startOfDay(`${yr}-${mo}-01`), to: endOfDay(todayIST) };
+  }
+  return { from: startOfDay(todayIST), to: endOfDay(todayIST) };
+}
+
+export async function GET(req: NextRequest) {
+  const auth = await requireAuth();
+  if (!auth.ok) return auth.response;
+  const { supabase, organisationId } = auth.ctx;
+
+  const url = req.nextUrl;
+  const range = url.searchParams.get("range") || "30d";
+  const { from, to } = resolveDateRange(range, url.searchParams.get("start"), url.searchParams.get("end"));
+  const todayIST = toISTDateKey(new Date());
+  const todayStart = `${todayIST}T00:00:00+05:30`;
+  const todayEnd = `${todayIST}T23:59:59.999+05:30`;
+  const monthPrefix = todayIST.slice(0, 7);
+
+  const [
+    leadsRes,
+    emailsRes,
+    followUpsRes,
+    meetingsRes,
+    quotationsRes,
+    clientsRes,
+    projectsRes,
+    invoicesRes,
+    paymentsRes,
+  ] = await Promise.all([
+    supabase.from("leads").select("id, business_name, status, lead_source, city, industry, estimated_value, priority, lead_score, is_white_label, created_at, next_follow_up_at").eq("organisation_id", organisationId).is("deleted_at", null),
+    supabase.from("email_messages").select("id, lead_id, direction, campaign_type, status, sent_at, created_at").eq("organisation_id", organisationId),
+    supabase.from("follow_ups").select("id, lead_id, title, due_at, status, urgency, channel").eq("organisation_id", organisationId).eq("status", "pending"),
+    supabase.from("meetings").select("id, lead_id, title, attendee_name, start_at, status").eq("organisation_id", organisationId),
+    supabase.from("quotations").select("id, quotation_number, recipient_company, recipient_name, status, grand_total, created_at").eq("organisation_id", organisationId).is("deleted_at", null),
+    supabase.from("clients").select("id, business_name, status").eq("organisation_id", organisationId).is("deleted_at", null),
+    supabase.from("projects").select("id, name, stage, service_category, deadline, budget").eq("organisation_id", organisationId).is("deleted_at", null),
+    supabase.from("invoices").select("id, invoice_number, recipient_company, recipient_name, status, grand_total, paid_amount, balance_due, due_date, issue_date").eq("organisation_id", organisationId).is("deleted_at", null),
+    supabase.from("payments").select("id, amount, payment_date").eq("organisation_id", organisationId),
+  ]);
+
+  const leads = leadsRes.data ?? [];
+  const emails = emailsRes.data ?? [];
+  const followUps = followUpsRes.data ?? [];
+  const meetings = meetingsRes.data ?? [];
+  const quotations = quotationsRes.data ?? [];
+  const clients = clientsRes.data ?? [];
+  const projects = projectsRes.data ?? [];
+  const invoices = invoicesRes.data ?? [];
+  const payments = paymentsRes.data ?? [];
+
+  const inRange = (iso?: string | null) => {
+    if (!iso) return false;
+    const t = new Date(iso).getTime();
+    return t >= from.getTime() && t <= to.getTime();
+  };
+  const isToday = (iso?: string | null) => {
+    if (!iso) return false;
+    const t = new Date(iso).getTime();
+    return t >= new Date(todayStart).getTime() && t <= new Date(todayEnd).getTime();
+  };
+
+  const coldSentToday = emails.filter(
+    (e) => e.direction === "outbound" && e.campaign_type === "direct_cold" && isToday(e.sent_at || e.created_at)
+  ).length;
+  const whiteLabelSentToday = emails.filter(
+    (e) => e.direction === "outbound" && e.campaign_type === "white_label" && isToday(e.sent_at || e.created_at)
+  ).length;
+
+  const uniqueContacted = new Set(
+    emails.filter((e) => e.direction === "outbound" && e.lead_id).map((e) => e.lead_id)
+  ).size;
+  const uniquePositiveReplies = new Set(
+    emails.filter((e) => e.status === "positive_reply" && e.lead_id).map((e) => e.lead_id)
+  ).size;
+  const wonLeads = leads.filter((l) => l.status === "won").length;
+  const lostLeads = leads.filter((l) => l.status === "lost").length;
+  const quotesSent = quotations.filter((q) => ["sent", "viewed", "accepted", "rejected"].includes(q.status)).length;
+  const quotesAccepted = quotations.filter((q) => q.status === "accepted").length;
+
+  const rates = calculateAnalyticsRates({
+    uniqueContacted,
+    uniquePositiveReplies,
+    uniqueMeetingsBooked: new Set(meetings.filter((m) => m.lead_id).map((m) => m.lead_id)).size,
+    wonClients: wonLeads,
+    quotationsSent: quotesSent,
+    quotationsAccepted: quotesAccepted,
+  });
+
+  const activePipelineValue = leads
+    .filter((l) => !["won", "lost"].includes(l.status))
+    .reduce((sum, l) => sum + Number(l.estimated_value || 0), 0);
+  const monthlyRevenue = payments
+    .filter((p) => String(p.payment_date).startsWith(monthPrefix))
+    .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  const outstandingPayments = invoices
+    .filter((i) => !["paid", "cancelled", "draft"].includes(i.status))
+    .reduce((sum, i) => sum + Number(i.balance_due || 0), 0);
+
+  // Charts aggregated strictly from real DB records
+  const dailyLeadsMap = new Map<string, number>();
+  for (const l of leads) {
+    if (inRange(l.created_at)) {
+      const k = toISTDateKey(l.created_at);
+      dailyLeadsMap.set(k, (dailyLeadsMap.get(k) ?? 0) + 1);
+    }
+  }
+  const dailyLeadsChart = Array.from(dailyLeadsMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, count]) => ({ date, count }));
+
+  const emailPerfMap = new Map<string, { date: string; sent: number; replied: number; bounced: number }>();
+  for (const e of emails) {
+    const dt = e.sent_at || e.created_at;
+    if (!inRange(dt)) continue;
+    const k = toISTDateKey(dt);
+    const cur = emailPerfMap.get(k) ?? { date: k, sent: 0, replied: 0, bounced: 0 };
+    if (e.direction === "outbound") cur.sent += 1;
+    if (e.status === "replied" || e.status === "positive_reply") cur.replied += 1;
+    if (e.status === "bounced") cur.bounced += 1;
+    emailPerfMap.set(k, cur);
+  }
+  const emailPerformanceChart = Array.from(emailPerfMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+
+  const monthlyRevMap = new Map<string, number>();
+  for (const p of payments) {
+    const ym = String(p.payment_date).slice(0, 7);
+    monthlyRevMap.set(ym, (monthlyRevMap.get(ym) ?? 0) + Number(p.amount || 0));
+  }
+  const monthlyRevenueChart = Array.from(monthlyRevMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([month, revenue]) => ({ month, revenue }));
+
+  const countBy = (arr: Array<Record<string, unknown>>, key: string) => {
+    const m = new Map<string, { total: number; won: number }>();
+    for (const row of arr) {
+      const label = String(row[key] || "Unspecified");
+      const cur = m.get(label) ?? { total: 0, won: 0 };
+      cur.total += 1;
+      if (row.status === "won") cur.won += 1;
+      m.set(label, cur);
+    }
+    return Array.from(m.entries())
+      .map(([name, v]) => ({
+        name,
+        total: v.total,
+        won: v.won,
+        conversionPct: v.total > 0 ? Math.round((v.won / v.total) * 1000) / 10 : 0,
+      }))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 8);
+  };
+
+  const funnelStages = [
+    "new_lead", "qualified", "contacted", "follow_up", "replied",
+    "interested", "meeting_scheduled", "proposal_sent", "negotiation", "won",
+  ];
+  const salesFunnelChart = funnelStages.map((stage) => ({
+    stage: stage.replaceAll("_", " "),
+    count: leads.filter((l) => l.status === stage).length,
+  }));
+
+  const serviceRevenueMap = new Map<string, number>();
+  for (const proj of projects) {
+    const cat = proj.service_category || "Other";
+    serviceRevenueMap.set(cat, (serviceRevenueMap.get(cat) ?? 0) + Number(proj.budget || 0));
+  }
+  const serviceRevenueChart = Array.from(serviceRevenueMap.entries()).map(([service, revenue]) => ({
+    service,
+    revenue,
+  }));
+
+  // Today's priorities widget
+  const nowMs = Date.now();
+  const priorities = {
+    urgentLeads: leads
+      .filter((l) => !["won", "lost"].includes(l.status) && (l.priority === "urgent" || l.lead_score >= 80))
+      .slice(0, 5),
+    positiveReplies: emails.filter((e) => e.status === "positive_reply").slice(0, 5),
+    overdueFollowUps: followUps.filter((f) => new Date(f.due_at).getTime() < nowMs).slice(0, 5),
+    upcomingMeetings: meetings
+      .filter((m) => m.status === "scheduled" && new Date(m.start_at).getTime() >= nowMs)
+      .sort((a, b) => a.start_at.localeCompare(b.start_at))
+      .slice(0, 5),
+    pendingQuotations: quotations.filter((q) => ["draft", "sent", "viewed"].includes(q.status)).slice(0, 5),
+    unpaidInvoices: invoices
+      .filter((i) => !["paid", "cancelled"].includes(i.status) && Number(i.balance_due) > 0)
+      .slice(0, 5),
+    projectDeadlines: projects
+      .filter((p) => p.deadline && !["completed", "cancelled"].includes(p.stage))
+      .sort((a, b) => String(a.deadline).localeCompare(String(b.deadline)))
+      .slice(0, 5),
+  };
+
+  return NextResponse.json({
+    range,
+    kpis: {
+      totalLeads: leads.length,
+      newLeadsToday: leads.filter((l) => isToday(l.created_at)).length,
+      coldEmailsSentToday: coldSentToday,
+      whiteLabelEmailsSentToday: whiteLabelSentToday,
+      positiveReplies: uniquePositiveReplies,
+      interestedProspects: leads.filter((l) => l.status === "interested").length,
+      meetingsBooked: meetings.filter((m) => m.status !== "cancelled").length,
+      pendingFollowUps: followUps.length,
+      quotationsSent: quotesSent,
+      quotationsAccepted: quotesAccepted,
+      activeClients: clients.filter((c) => c.status === "active").length,
+      activeProjects: projects.filter((p) => !["completed", "cancelled"].includes(p.stage)).length,
+      monthlyRevenue,
+      outstandingPayments,
+      expectedPipelineValue: activePipelineValue,
+      conversionRate: rates.clientConversionRate,
+    },
+    charts: {
+      dailyLeads: dailyLeadsChart,
+      emailPerformance: emailPerformanceChart,
+      monthlyRevenue: monthlyRevenueChart,
+      salesFunnel: salesFunnelChart,
+      leadSources: countBy(leads, "lead_source").map((x) => ({ name: x.name, value: x.total })),
+      cityConversion: countBy(leads, "city"),
+      industryConversion: countBy(leads, "industry"),
+      serviceRevenue: serviceRevenueChart,
+      wonVsLost: [
+        { name: "Won", value: wonLeads },
+        { name: "Lost", value: lostLeads },
+      ],
+    },
+    priorities,
+    rates,
+  });
+}

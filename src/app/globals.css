@@ -1,0 +1,82 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: #ffffff;
+  --foreground: #0f0f10;
+  --surface: #fafafa;
+  --surface-elevated: #ffffff;
+  --muted: #f4f4f5;
+  --muted-foreground: #63636a;
+  --border: #e5e5e8;
+  --brand: #FF5C35;
+  --brand-hover: #ea4d27;
+  --brand-soft: #fff2ee;
+  --radius: 0.75rem;
+}
+
+.dark {
+  --background: #0b0b0c;
+  --foreground: #f4f4f5;
+  --surface: #121214;
+  --surface-elevated: #17171a;
+  --muted: #1e1e22;
+  --muted-foreground: #9a9aa4;
+  --border: #26262b;
+  --brand: #FF5C35;
+  --brand-hover: #ff704e;
+  --brand-soft: rgba(255, 92, 53, 0.14);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-brand: var(--brand);
+  --font-sans: var(--font-inter), system-ui, -apple-system, sans-serif;
+}
+
+* {
+  border-color: var(--border);
+}
+
+html,
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Crisp scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #d4d4d8;
+  border-radius: 999px;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: #32323a;
+}
+
+/* Print clean rules */
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+  main {
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+}
