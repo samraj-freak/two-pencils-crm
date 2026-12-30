@@ -34,6 +34,11 @@ export async function POST(req: NextRequest) {
   const { supabase, organisationId, userId } = auth.ctx;
 
   const body = await req.json();
+  if (body.lead_id) {
+    const {data: target,error} = await supabase.from("leads").select("id")
+      .eq("organisation_id", organisationId).eq("id", body.lead_id).is("deleted_at", null).maybeSingle();
+    if (error || !target) return NextResponse.json({error:"Choose an active lead from this organisation."},{status:400});
+  }
   const items = Array.isArray(body.items) ? body.items : [];
   if (!body.title || !body.recipient_name || items.length === 0) {
     return NextResponse.json(

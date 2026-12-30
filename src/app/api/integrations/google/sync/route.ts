@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/supabase/auth-context";
+import { refreshNextFollowUp } from "@/lib/follow-up-state";
 import { decryptSecret } from "@/lib/security";
-import { refreshGoogleAccessToken, syncGmailMessages } from "@/lib/google";
+import { refreshGoogleAccessToken, syncGmailMessages, singleMailbox } from "@/lib/google";
 import { normaliseEmail } from "@/lib/domain";
 
 export const dynamic = "force-dynamic";
 
-const PROTECTED_STAGES = new Set(["won", "lost", "negotiation", "proposal_sent", "meeting_scheduled"]);
+const PROTECTED_STAGES = new Set(["interested", "won", "lost", "negotiation", "proposal_sent", "meeting_scheduled"]);
 
-export async function POST(_req: NextRequest) {
+export async function POST(req: NextRequest) {
   const auth = await requireAuth(["super_admin", "founder", "manager"]);
   if (!auth.ok) return auth.response;
   const { supabase, organisationId, userId } = auth.ctx;
@@ -31,27 +32,54 @@ export async function POST(_req: NextRequest) {
     const refreshToken = decryptSecret(integration.encrypted_credentials);
     const accessToken = await refreshGoogleAccessToken(refreshToken);
     const expectedSender = process.env.GMAIL_EXPECTED_SENDER || "contact@twopencils.design";
-    const messages = await syncGmailMessages(accessToken, expectedSender, 40);
+    const body = await req.json().catch(() => null);
+    const cursor = typeof body?.pageToken === "string" ? body.pageToken : "";
+    const {messages, nextPageToken, scanned} = await syncGmailMessages(accessToken, expectedSender, 40, cursor);
+    const mailbox = (msg: typeof messages[number]) => msg.isBounce
+      ? msg.failedRecipient : singleMailbox(msg.direction === "outbound" ? msg.to : msg.from);
+    const addresses = [...new Set(messages.map(m => normaliseEmail(mailbox(m))).filter((v): v is string => !!v))];
+    const {data: candidates, error: candidateError} = await supabase.from("leads")
+      .select("id,normalised_email,status,is_white_label,first_contacted_at,last_contacted_at")
+      .eq("organisation_id", organisationId).is("deleted_at",null)
+      .in("normalised_email", addresses.length ? addresses : [""]);
+    if (candidateError) throw new Error(candidateError.message);
+    const {data: tracked, error: lookupError} = await supabase.from("email_messages")
+      .select("gmail_message_id,lead_id").eq("organisation_id", organisationId)
+      .in("gmail_message_id", messages.length ? messages.map(m => m.id) : [""]);
+    if (lookupError) throw new Error(lookupError.message);
+    const byId = new Map(tracked?.map(m => [m.gmail_message_id, m]));
 
     let synced = 0;
-    let skipped = 0;
+    let skipped = scanned - messages.length;
     let failed = 0;
 
     for (const msg of messages) {
-      const targetEmail = msg.direction === "outbound" ? msg.to : msg.from;
-      const emailMatch = targetEmail.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
-      const rawEmail = emailMatch?.[0] ?? null;
+      const previous = byId.get(msg.id);
+      if (previous?.lead_id) { skipped++; continue; }
+      const rawEmail = mailbox(msg);
       const norm = normaliseEmail(rawEmail);
-
-      const { data: lead } = norm
-        ? await supabase
-            .from("leads")
-            .select("id, status, is_white_label, first_contacted_at")
-            .eq("organisation_id", organisationId)
-            .eq("normalised_email", norm)
-            .is("deleted_at", null)
-            .maybeSingle()
-        : { data: null };
+      const matches = candidates?.filter(c => norm && c.normalised_email === norm);
+      const lead = matches?.length === 1 ? matches[0] : null;
+      if (!lead) { skipped++; continue; }
+      if (msg.isBounce && norm && rawEmail) {
+        await supabase.from("suppression_list").upsert(
+          {
+            organisation_id: organisationId,
+            email: rawEmail,
+            normalised_email: norm,
+            domain: norm.split("@")[1] || null,
+            reason: "bounced",
+            source: "gmail_sync",
+          },
+          { onConflict: "organisation_id,normalised_email", ignoreDuplicates: true }
+        ).throwOnError();
+      }
+      if (previous) {
+        const {error} = await supabase.from("email_messages").update({lead_id: lead.id})
+          .eq("organisation_id", organisationId).eq("gmail_message_id",msg.id).is("lead_id",null);
+        if (error) failed++; else synced++;
+        continue;
+      }
 
       const status = msg.isBounce ? "bounced" : msg.direction === "outbound" ? "sent" : "replied";
       const sentAtIso = new Date(msg.date || Date.now()).toISOString();
@@ -99,20 +127,27 @@ export async function POST(_req: NextRequest) {
               stopped_reason: msg.isBounce ? "Email bounced (Gmail confirmed)" : "Prospect replied (Gmail confirmed)",
             })
             .eq("lead_id", lead.id)
-            .eq("status", "pending");
+            .eq("organisation_id", organisationId)
+            .in("status", ["pending", "snoozed"])
+            .lte("created_at", sentAtIso).throwOnError();
+          await refreshNextFollowUp(supabase, organisationId, lead.id);
         }
 
         const leadPatch: Record<string, unknown> = {};
         if (msg.direction === "outbound") {
-          if (!lead.first_contacted_at) leadPatch.first_contacted_at = sentAtIso;
-          leadPatch.last_contacted_at = sentAtIso;
+          if (!lead.first_contacted_at || Date.parse(sentAtIso) < Date.parse(lead.first_contacted_at)) leadPatch.first_contacted_at = sentAtIso;
+          if (!lead.last_contacted_at || Date.parse(sentAtIso) > Date.parse(lead.last_contacted_at)) leadPatch.last_contacted_at = sentAtIso;
           if (lead.status === "new_lead" || lead.status === "qualified") leadPatch.status = "contacted";
-        } else if (!msg.isBounce && !PROTECTED_STAGES.has(lead.status)) {
+        } else if (msg.isBounce) {
+          leadPatch.do_not_contact = true;
+          leadPatch.email_verification_status = "invalid";
+        } else if (!PROTECTED_STAGES.has(lead.status) && (!lead.last_contacted_at || Date.parse(sentAtIso) >= Date.parse(lead.last_contacted_at))) {
           leadPatch.status = "replied";
         }
 
         if (Object.keys(leadPatch).length > 0) {
-          await supabase.from("leads").update(leadPatch).eq("id", lead.id);
+          await supabase.from("leads").update(leadPatch).eq("organisation_id", organisationId).eq("id", lead.id).throwOnError();
+          Object.assign(lead, leadPatch);
         }
 
         await supabase.from("lead_activities").insert({
@@ -131,26 +166,16 @@ export async function POST(_req: NextRequest) {
         });
       }
 
-      if (msg.isBounce && norm && rawEmail) {
-        await supabase.from("suppression_list").upsert(
-          {
-            organisation_id: organisationId,
-            email: rawEmail,
-            normalised_email: norm,
-            domain: norm.split("@")[1] || null,
-            reason: "bounced",
-            source: "gmail_sync",
-          },
-          { onConflict: "organisation_id,normalised_email" }
-        );
-      }
+
     }
 
-    const { error: statusError } = await supabase
-      .from("integrations")
-      .update({ status: "tracking_only", last_synced_at: new Date().toISOString(), last_error: null })
-      .eq("id", integration.id);
-    if (statusError) throw new Error(statusError.message);
+    if (!nextPageToken && !failed) {
+      const { error: statusError } = await supabase
+        .from("integrations")
+        .update({ status: "tracking_only", last_synced_at: new Date().toISOString(), last_error: null })
+        .eq("id", integration.id);
+      if (statusError) throw new Error(statusError.message);
+    }
 
     await supabase.from("automation_runs").insert({
       organisation_id: organisationId,
@@ -158,14 +183,15 @@ export async function POST(_req: NextRequest) {
       connected_system: "Gmail API",
       verification_level: "gmail_confirmed",
       status: failed > 0 ? "partial" : "success",
-      records_processed: messages.length,
+      records_processed: scanned,
       records_succeeded: synced,
       records_failed: failed,
       metadata: { skipped_duplicates: skipped },
       completed_at: new Date().toISOString(),
     });
 
-    return NextResponse.json({ ok: true, fetched: messages.length, synced, skipped, failed });
+    if (failed) throw new Error("Gmail sync incomplete. Review failed matches and retry.");
+    return NextResponse.json({ ok: true, fetched: scanned, synced, skipped, failed, nextPageToken });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Gmail sync failed";
     await supabase.from("integrations").update({ status: "error", last_error: msg }).eq("id", integration.id);

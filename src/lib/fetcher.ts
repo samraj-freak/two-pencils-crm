@@ -35,3 +35,29 @@ export async function apiFetch<T>(url: string, init?: RequestInit): Promise<ApiR
     };
   }
 }
+
+interface SyncPage {
+  fetched: number;
+  synced: number;
+  skipped: number;
+  nextPageToken?: string;
+}
+
+export async function syncGmailPages(): Promise<ApiResult<SyncPage>> {
+  const totals = { fetched: 0, synced: 0, skipped: 0 };
+  const seen = new Set<string>();
+  let pageToken = "";
+  do {
+    if (seen.has(pageToken)) return { data: null, error: "Gmail returned a repeated page. Retry the sync.", disconnected: false, unauthorized: false };
+    seen.add(pageToken);
+    const result = await apiFetch<SyncPage>("/api/integrations/google/sync", {
+      method: "POST", body: JSON.stringify({ pageToken }),
+    });
+    if (!result.data) return result;
+    totals.fetched += result.data.fetched;
+    totals.synced += result.data.synced;
+    totals.skipped += result.data.skipped;
+    pageToken = result.data.nextPageToken ?? "";
+  } while (pageToken);
+  return {data: totals, error: null, disconnected: false, unauthorized: false};
+}

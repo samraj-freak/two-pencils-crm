@@ -133,38 +133,53 @@ export interface GmailMessageSummary {
   snippet: string;
   direction: "outbound" | "inbound";
   isBounce: boolean;
+  failedRecipient: string | null;
 }
 
 function getHeader(headers: Array<{ name: string; value: string }>, name: string): string {
   return headers.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? "";
 }
 
+export function singleMailbox(value: string) {
+  const addresses = value.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi);
+  return addresses?.length === 1 ? addresses[0].toLowerCase() : null;
+}
+
+export function deliveryReport(from: string, subject: string, failed: string) {
+  const system = /^(mailer-daemon|postmaster)@/i.test(singleMailbox(from) ?? "");
+  const delayed = /\b(delay(ed)?|warning|temporary)\b/i.test(subject);
+  const isBounce = system && !delayed && /fail|undeliver|returned mail|rejected/i.test(subject);
+  return { system, isBounce, failedRecipient: isBounce ? singleMailbox(failed) : null };
+}
+
 export async function syncGmailMessages(
   accessToken: string,
   expectedSender = "contact@twopencils.design",
-  maxResults = 30
-): Promise<GmailMessageSummary[]> {
-  const q = encodeURIComponent(`newer_than:14d`);
+  maxResults = 30,
+  pageToken = "",
+) {
+  const q = encodeURIComponent(`newer_than:14d -in:drafts -in:chats`);
   const listRes = await fetch(
-    `https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=${maxResults}&q=${q}`,
+    `https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=${maxResults}&pageToken=${encodeURIComponent(pageToken)}&q=${q}`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   );
   if (!listRes.ok) {
     throw new Error(`Gmail list messages failed (${listRes.status}).`);
   }
-  const listData = (await listRes.json()) as { messages?: Array<{ id: string; threadId: string }> };
+  const listData = (await listRes.json()) as { nextPageToken?: string; messages?: Array<{ id: string; threadId: string }> };
   const items = listData.messages ?? [];
   const results: GmailMessageSummary[] = [];
 
-  for (const item of items) {
+  async function fetchMessage(item: {id: string}) {
     const msgRes = await fetch(
-      `https://gmail.googleapis.com/gmail/v1/users/me/messages/${item.id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`,
+      `https://gmail.googleapis.com/gmail/v1/users/me/messages/${item.id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=X-Failed-Recipients&metadataHeaders=Auto-Submitted`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
-    if (!msgRes.ok) continue;
+    if (!msgRes.ok) throw new Error("Gmail metadata request failed (" + msgRes.status + ").");
     const msg = (await msgRes.json()) as {
       id: string;
       threadId: string;
+      internalDate: string;
       snippet?: string;
       payload?: { headers?: Array<{ name: string; value: string }> };
     };
@@ -172,13 +187,11 @@ export async function syncGmailMessages(
     const from = getHeader(headers, "From");
     const to = getHeader(headers, "To");
     const subject = getHeader(headers, "Subject");
-    const date = getHeader(headers, "Date");
-    const isOutbound = from.toLowerCase().includes(expectedSender.toLowerCase());
-    const isBounce =
-      from.toLowerCase().includes("mailer-daemon") ||
-      subject.toLowerCase().includes("delivery status notification") ||
-      subject.toLowerCase().includes("undeliverable");
-
+    const date = new Date(Number(msg.internalDate)).toISOString();
+    const isOutbound = singleMailbox(from) === expectedSender.trim().toLowerCase();
+    const {system, isBounce, failedRecipient} = deliveryReport(from, subject, getHeader(headers, "X-Failed-Recipients"));
+    if (system && !isBounce) return;
+    if (!isOutbound && /^auto-/i.test(getHeader(headers, "Auto-Submitted")) && !isBounce) return;
     results.push({
       id: msg.id,
       threadId: msg.threadId,
@@ -189,10 +202,14 @@ export async function syncGmailMessages(
       snippet: msg.snippet ?? "",
       direction: isOutbound ? "outbound" : "inbound",
       isBounce,
+      failedRecipient,
     });
   }
 
-  return results;
+  for (let i = 0; i < items.length; i += 5) {
+    await Promise.all(items.slice(i, i + 5).map(fetchMessage));
+  }
+  return { messages: results.sort((a, b) => a.date.localeCompare(b.date)), nextPageToken: listData.nextPageToken, scanned: items.length };
 }
 
 export async function readGoogleSheetRows(

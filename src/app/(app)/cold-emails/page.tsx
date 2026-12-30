@@ -4,7 +4,7 @@ import * as React from "react";
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Mail, ShieldAlert, Plus, RefreshCw, Ban } from "lucide-react";
-import { apiFetch } from "@/lib/fetcher";
+import { apiFetch, syncGmailPages } from "@/lib/fetcher";
 import { formatDateTimeIN } from "@/lib/utils";
 import { PageHeader, EmptyState } from "@/components/ui/common";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input, Label, NativeSelect, Textarea } from "@/components/ui/input";
 
 interface EmailPayload {
-  messages: Array<{ id: string; to_email: string; from_email: string; subject: string; status: string; campaign_type: string; verification_source: string; sent_at: string | null; created_at: string }>;
+  messages: Array<{ id: string; direction: string; lead_id: string | null; leads?: {business_name:string}; to_email: string; from_email: string; subject: string; status: string; campaign_type: string; verification_source: string; sent_at: string | null; created_at: string }>;
   suppressionList: Array<{ id: string; email: string; reason: string; source: string; created_at: string }>;
   sendingControl: { tracking_only_mode: boolean; crm_sending_enabled: boolean; external_automation_confirmed_off: boolean; kill_switch: boolean; daily_limit_direct: number; daily_limit_white_label: number; min_interval_minutes: number; intended_sender: string };
 }
@@ -35,8 +35,27 @@ function ColdEmailsContent() {
   }, []);
   React.useEffect(() => { load(); }, [load]);
 
+  const [linkId, setLinkId] = React.useState("");
+  const [choices, setChoices] = React.useState<{id:string;business_name:string;lead_code:string}[]>([]);
+  const [selectedLead, setSelectedLead] = React.useState("");
+  const chooseLead = async (id:string) => {
+    const res = await apiFetch<{leads: typeof choices}>("/api/leads");
+    if (!res.data) return toast.error(res.error || "Could not load leads.");
+    setChoices(res.data.leads);
+    setSelectedLead("");
+    setLinkId(id);
+  };
+  const reconcile = async (id:string, status?:string) => {
+    const res = await apiFetch("/api/emails", {method:"POST",body:JSON.stringify(
+      status ? {action:"classify",id,status} : {action:"link",id,lead_id:selectedLead}
+    )});
+    if (res.error) return toast.error(res.error);
+    setLinkId("");
+    await load();
+  };
+
   const syncGmail = async () => {
-    const res = await apiFetch<{ fetched: number; synced: number }>("/api/integrations/google/sync", { method: "POST" });
+    const res = await syncGmailPages();
     if (res.error) { toast.error(res.error); return; }
     toast.success(`Synced ${res.data?.synced ?? 0} message(s) from Gmail.`);
     load();
@@ -110,10 +129,29 @@ function ColdEmailsContent() {
               <tbody className="divide-y divide-[var(--border)]">
                 {messages.map((m) => (
                   <tr key={m.id}>
-                    <td className="p-3 font-medium">{m.to_email}</td>
+                    <td className="p-3 font-medium">{m.direction === "inbound" ? m.from_email : m.to_email}
+                      <div className="mt-1 text-xs text-[var(--muted-foreground)]">
+                        {m.leads?.business_name || (!m.lead_id && !["bounced","delayed"].includes(m.status) && (
+                          linkId === m.id ? <div className="flex gap-1">
+                            <NativeSelect aria-label="Lead to link" value={selectedLead} onChange={e => setSelectedLead(e.target.value)}>
+                              <option value="">Choose lead</option>
+                              {choices.map(l=><option key={l.id} value={l.id}>{l.business_name} · {l.lead_code}</option>)}
+                            </NativeSelect>
+                            <Button size="sm" disabled={!selectedLead} onClick={()=>reconcile(m.id)}>Link</Button>
+                            <Button size="sm" variant="outline" onClick={()=>setLinkId("")}>Cancel</Button>
+                          </div> : <button className="underline" onClick={()=>chooseLead(m.id)}>Link lead</button>
+                        ))}
+                      </div>
+                    </td>
                     <td className="p-3">{m.subject}</td>
-                    <td className="p-3"><Badge variant="outline">{m.campaign_type.replaceAll("_", " ")}</Badge></td>
-                    <td className="p-3"><Badge variant={m.status === "positive_reply" ? "success" : m.status === "bounced" ? "danger" : "secondary"}>{m.status.replaceAll("_", " ")}</Badge></td>
+                    <td className="p-3"><Badge variant="outline">{(m.campaign_type || "unclassified").replaceAll("_", " ")}</Badge></td>
+                    <td className="p-3"><Badge variant={m.status === "positive_reply" ? "success" : m.status === "bounced" ? "danger" : "secondary"}>{m.status.replaceAll("_", " ")}</Badge>
+                      {m.lead_id && m.direction==="inbound" && ["replied","negative_reply","positive_reply"].includes(m.status) && (
+                        <NativeSelect aria-label="Reply classification" value={m.status} onChange={e=>reconcile(m.id,e.target.value)}>
+                          <option value="replied">Neutral</option><option value="positive_reply">Positive</option><option value="negative_reply">Negative</option>
+                        </NativeSelect>
+                      )}
+                    </td>
                     <td className="p-3"><Badge variant={m.verification_source === "gmail_confirmed" ? "success" : "outline"}>{m.verification_source.replaceAll("_", " ")}</Badge></td>
                     <td className="p-3 text-[var(--muted-foreground)]">{formatDateTimeIN(m.sent_at || m.created_at)}</td>
                   </tr>

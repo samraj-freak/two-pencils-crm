@@ -3,7 +3,7 @@
 import * as React from "react";
 import { toast } from "sonner";
 import { Cpu, RefreshCw, ShieldAlert, Webhook } from "lucide-react";
-import { apiFetch } from "@/lib/fetcher";
+import { apiFetch, syncGmailPages } from "@/lib/fetcher";
 import { formatDateTimeIN } from "@/lib/utils";
 import { PageHeader, EmptyState } from "@/components/ui/common";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -38,7 +38,7 @@ export default function AutomationCentrePage() {
   React.useEffect(() => { load(); }, [load]);
 
   const triggerGmailSync = async () => {
-    const res = await apiFetch<{ fetched: number; synced: number }>("/api/integrations/google/sync", { method: "POST" });
+    const res = await syncGmailPages();
     if (res.error) { toast.error(res.error); return; }
     toast.success(`Gmail reconciled: ${res.data?.synced ?? 0} message(s).`);
     load();

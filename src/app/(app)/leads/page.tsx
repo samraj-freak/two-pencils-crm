@@ -315,6 +315,7 @@ function LeadsContent() {
                         <button type="button" onClick={() => setDetailLead(l)} className="text-left hover:text-[#FF5C35] cursor-pointer">
                           <div className="font-semibold text-[var(--foreground)]">{l.business_name}</div>
                           <div className="text-[10px] text-[var(--muted-foreground)]">{l.lead_code}{l.is_white_label ? " · White-Label" : ""}</div>
+                          {l.do_not_contact && <Badge variant="warning">{l.tags?.includes("Outreach hold") ? "Outreach on hold" : "Do not contact"}</Badge>}
                         </button>
                       </td>
                       <td className="p-3">
@@ -339,7 +340,7 @@ function LeadsContent() {
                       <td className="p-3">{formatDateIN(l.next_follow_up_at)}</td>
                       <td className="p-3 text-right">
                         <div className="inline-flex items-center gap-1">
-                          {(l.whatsapp || l.phone) && (
+                          {!l.do_not_contact && (l.whatsapp || l.phone) && (
                             <a
                               href={buildWhatsAppLink(l.whatsapp || l.phone, `Hello ${l.business_name} team, this is Two Pencils Design Studio.`)}
                               target="_blank"
@@ -469,7 +470,7 @@ function LeadsContent() {
                 )}
               </div>
               <DialogFooter>
-                {(detailLead.whatsapp || detailLead.phone) && (
+                {!detailLead.do_not_contact && (detailLead.whatsapp || detailLead.phone) && (
                   <a
                     href={buildWhatsAppLink(detailLead.whatsapp || detailLead.phone, `Hello ${detailLead.business_name} team, following up from Two Pencils Design Studio.`)}
                     target="_blank"

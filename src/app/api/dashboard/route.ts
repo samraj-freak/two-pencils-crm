@@ -69,7 +69,7 @@ export async function GET(req: NextRequest) {
     paymentsRes,
   ] = await Promise.all([
     supabase.from("leads").select("id, business_name, status, lead_source, city, industry, estimated_value, priority, lead_score, is_white_label, created_at, next_follow_up_at").eq("organisation_id", organisationId).is("deleted_at", null),
-    supabase.from("email_messages").select("id, lead_id, direction, campaign_type, status, sent_at, created_at").eq("organisation_id", organisationId),
+    supabase.from("email_messages").select("id, lead_id, direction, campaign_type, status, sent_at, created_at, delivery_evidence").eq("organisation_id", organisationId),
     supabase.from("follow_ups").select("id, lead_id, title, due_at, status, urgency, channel").eq("organisation_id", organisationId).eq("status", "pending"),
     supabase.from("meetings").select("id, lead_id, title, attendee_name, start_at, status").eq("organisation_id", organisationId),
     supabase.from("quotations").select("id, quotation_number, recipient_company, recipient_name, status, grand_total, created_at").eq("organisation_id", organisationId).is("deleted_at", null),
@@ -157,7 +157,7 @@ export async function GET(req: NextRequest) {
     const cur = emailPerfMap.get(k) ?? { date: k, sent: 0, replied: 0, bounced: 0 };
     if (e.direction === "outbound") cur.sent += 1;
     if (e.status === "replied" || e.status === "positive_reply") cur.replied += 1;
-    if (e.status === "bounced") cur.bounced += 1;
+    if (e.status === "bounced" && e.delivery_evidence?.delivery_status !== "delayed") cur.bounced += 1;
     emailPerfMap.set(k, cur);
   }
   const emailPerformanceChart = Array.from(emailPerfMap.values()).sort((a, b) => a.date.localeCompare(b.date));

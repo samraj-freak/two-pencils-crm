@@ -27,7 +27,8 @@ export async function GET(req: NextRequest) {
   ]);
 
   return NextResponse.json({
-    messages: msgRes.data ?? [],
+    messages: (msgRes.data ?? []).map(m => m.delivery_evidence?.delivery_status === "delayed"
+      ? {...m, status:"delayed"} : m),
     campaigns: campRes.data ?? [],
     suppressionList: suppRes.data ?? [],
     sendingControl: settingRes.data?.value ?? {
@@ -48,6 +49,32 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return auth.response;
   const { supabase, organisationId, userId } = auth.ctx;
   const body = await req.json();
+
+  if (body.action === "link" || body.action === "classify") {
+    const {data: message} = await supabase.from("email_messages").select("id,lead_id,status,direction")
+      .eq("organisation_id", organisationId).eq("id", body.id).single();
+    if (!message) return NextResponse.json({error:"Message unavailable."},{status:404});
+    const linking = body.action === "link";
+    const leadId = linking ? body.lead_id : message.lead_id;
+    if (!leadId || (linking && (message.lead_id || message.status === "bounced")) ||
+      (!linking && (message.direction !== "inbound" || !["replied","positive_reply","negative_reply"].includes(message.status)
+        || !["replied","positive_reply","negative_reply"].includes(body.status)))) {
+      return NextResponse.json({error:"Check the message and lead before saving."},{status:409});
+    }
+    const {data: lead} = await supabase.from("leads").select("id,is_white_label")
+      .eq("organisation_id", organisationId).eq("id",leadId).is("deleted_at",null).single();
+    if (!lead) return NextResponse.json({error:"Choose an active lead."},{status:400});
+    const changes = linking
+      ? {lead_id: lead.id, campaign_type: lead.is_white_label ? "white_label" : "direct_cold"}
+      : {status:body.status, reply_sentiment:body.status === "positive_reply" ? "positive" : body.status === "negative_reply" ? "negative" : "neutral"};
+    let save = supabase.from("email_messages").update(changes).eq("organisation_id",organisationId)
+      .eq("id",message.id).eq("status",message.status);
+    save = linking ? save.is("lead_id",null) : save.eq("lead_id",lead.id);
+    const {error} = await save.select("id").single();
+    if (error) return NextResponse.json({error:"Could not apply change. Refresh and retry."},{status:409});
+    await logAuditEvent(auth.ctx, linking ? "email.linked" : "email.classified", "email_message", message.id, changes);
+    return NextResponse.json({ok:true});
+  }
 
   // Add to suppression list
   if (body.action === "suppress") {
@@ -79,6 +106,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Recipient email and subject are required." }, { status: 400 });
   }
   const normTo = normaliseEmail(body.to_email);
+  const peer = body.direction === "inbound" ? normaliseEmail(body.from_email) : normTo;
+  const {data: contacts, error: lookupError} = await supabase.from("leads").select("id,do_not_contact")
+    .eq("organisation_id", organisationId).eq("normalised_email", peer || "").is("deleted_at",null).limit(2);
+  if (lookupError || (body.direction !== "inbound" && contacts?.some(l => l.do_not_contact))) {
+    return NextResponse.json({error:"Recipient on hold or unavailable."},{status:409});
+  }
   if (normTo) {
     const { data: suppressed } = await supabase
       .from("suppression_list")
@@ -118,7 +151,7 @@ export async function POST(req: NextRequest) {
     .from("email_messages")
     .insert({
       organisation_id: organisationId,
-      lead_id: body.lead_id || null,
+      lead_id: contacts?.length === 1 ? contacts[0].id : null,
       direction: body.direction || "outbound",
       campaign_type: body.campaign_type || "direct_cold",
       status: body.status || "draft",

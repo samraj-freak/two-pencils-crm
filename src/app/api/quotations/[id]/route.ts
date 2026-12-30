@@ -122,6 +122,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   // Standard status / content update
+  if (body.lead_id) {
+    const {data: target,error} = await supabase.from("leads").select("id")
+      .eq("organisation_id", organisationId).eq("id", body.lead_id).is("deleted_at", null).maybeSingle();
+    if (error || !target) return NextResponse.json({error:"Choose an active lead from this organisation."},{status:400});
+  }
   const patch: Record<string, unknown> = { ...body };
   delete patch.action;
   delete patch.items;

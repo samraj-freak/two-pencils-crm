@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Plug, ExternalLink, RefreshCw } from "lucide-react";
-import { apiFetch } from "@/lib/fetcher";
+import { apiFetch, syncGmailPages } from "@/lib/fetcher";
 import { formatDateTimeIN } from "@/lib/utils";
 import { PageHeader } from "@/components/ui/common";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -59,16 +59,14 @@ function IntegrationsContent() {
 
   const syncGmail = async () => {
     setSyncing(true);
-    const res = await apiFetch<{ fetched: number; synced: number; skipped: number }>("/api/integrations/google/sync", {
-      method: "POST",
-    });
+    const res = await syncGmailPages();
     setSyncing(false);
     await load();
     if (res.error) {
       toast.error(res.error);
       return;
     }
-    toast.success(`Gmail synced: ${res.data?.synced ?? 0} new, ${res.data?.skipped ?? 0} already tracked.`);
+    toast.success(`Gmail synced: ${res.data?.synced ?? 0} new, ${res.data?.skipped ?? 0} skipped.`);
   };
 
   const verifyProvider = async (provider: "ai_provider" | "whatsapp_business") => {

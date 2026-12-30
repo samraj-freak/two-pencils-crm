@@ -26,6 +26,7 @@ interface LineItemDraft {
 }
 
 const EMPTY_FORM = {
+  lead_id: "",
   title: "",
   recipient_name: "",
   recipient_company: "",
@@ -54,6 +55,14 @@ function QuotationsContent() {
   const [statusFilter, setStatusFilter] = React.useState(() => searchParams.get("status") || "all");
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = React.useState<Quotation | null>(null);
+  const [leadChoices, setLeadChoices] = React.useState<{id:string;business_name:string;lead_code:string}[]>([]);
+  React.useEffect(() => {
+    if (!open) return;
+    apiFetch<{leads: typeof leadChoices}>("/api/leads").then(r => {
+      if (r.error) toast.error(r.error);
+      else setLeadChoices(r.data?.leads ?? []);
+    });
+  }, [open]);
   const [form, setForm] = React.useState(EMPTY_FORM);
   const [items, setItems] = React.useState<LineItemDraft[]>([
     { title: "", description: "", quantity: 1, unit_label: "project", unit_price: 0 },
@@ -96,6 +105,7 @@ function QuotationsContent() {
   const openEdit = (q: Quotation) => {
     setEditingId(q.id);
     setForm({
+      lead_id: q.lead_id || "",
       title: q.title,
       recipient_name: q.recipient_name,
       recipient_company: q.recipient_company || "",
@@ -146,6 +156,7 @@ function QuotationsContent() {
     }
     const payload = {
       ...form,
+      lead_id: form.lead_id || null,
       deliverables: form.deliverables.split("\n").map((s) => s.trim()).filter(Boolean),
       discount_value: Number(form.discount_value || 0),
       gst_rate: Number(form.gst_rate || 18),
@@ -276,6 +287,13 @@ function QuotationsContent() {
                   <option value="minimal_corporate">Minimal Corporate</option>
                 </NativeSelect>
               </div>
+              <label>Linked lead (optional)
+                <select className="block w-full rounded-md border bg-transparent p-2" value={form.lead_id}
+                  onChange={e => setForm({...form, lead_id:e.target.value})}>
+                  <option value="">No linked lead</option>
+                  {leadChoices.map(l => <option key={l.id} value={l.id}>{l.business_name} · {l.lead_code}</option>)}
+                </select>
+              </label>
               <div><Label>Recipient Name *</Label><Input required value={form.recipient_name} onChange={(e) => setForm({ ...form, recipient_name: e.target.value })} /></div>
               <div><Label>Company Name</Label><Input value={form.recipient_company} onChange={(e) => setForm({ ...form, recipient_company: e.target.value })} /></div>
               <div><Label>Email</Label><Input type="email" value={form.recipient_email} onChange={(e) => setForm({ ...form, recipient_email: e.target.value })} /></div>

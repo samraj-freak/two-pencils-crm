@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/supabase/auth-context";
+import { canSchedule, refreshNextFollowUp } from "@/lib/follow-up-state";
 import { readJson } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
@@ -12,18 +13,16 @@ export async function GET(req: NextRequest) {
   const view = req.nextUrl.searchParams.get("view") || "all";
   const { data, error } = await supabase
     .from("follow_ups")
-    .select("*, leads(id, lead_code, business_name, contact_person, whatsapp, phone, business_email, city, status)")
+    .select("*, leads(id, lead_code, business_name, contact_person, whatsapp, phone, business_email, city, status, do_not_contact)")
     .eq("organisation_id", organisationId)
     .order("due_at", { ascending: true })
     .limit(300);
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   const rows = data ?? [];
-  const now = new Date();
-  const startToday = new Date(now);
-  startToday.setHours(0, 0, 0, 0);
-  const endToday = new Date(now);
-  endToday.setHours(23, 59, 59, 999);
+  const today = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Kolkata"}).format(new Date());
+  const startToday = new Date(today + "T00:00:00+05:30");
+  const endToday = new Date(today + "T23:59:59.999+05:30");
 
   const filtered = rows.filter((r) => {
     const due = new Date(r.due_at).getTime();
@@ -50,6 +49,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Lead, title, and due date are required." }, { status: 400 });
   }
 
+  if (!await canSchedule(supabase, organisationId, String(body.lead_id))) {
+    return NextResponse.json({error:"This lead is unavailable, on hold or suppressed."},{status:409});
+  }
   const { data, error } = await supabase
     .from("follow_ups")
     .insert({
@@ -70,7 +72,7 @@ export async function POST(req: NextRequest) {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  await supabase.from("leads").update({ next_follow_up_at: body.due_at }).eq("id", body.lead_id);
+  await refreshNextFollowUp(supabase, organisationId, data.lead_id);
   return NextResponse.json({ followUp: data }, { status: 201 });
 }
 
@@ -84,6 +86,13 @@ export async function PATCH(req: NextRequest) {
   const body = parsed.data;
   if (!body.id) return NextResponse.json({ error: "Follow-up ID required." }, { status: 400 });
 
+  if (body.snoozed_until || body.status === "pending" || body.status === "snoozed") {
+    const {data: current} = await supabase.from("follow_ups").select("lead_id,status")
+      .eq("organisation_id", organisationId).eq("id", body.id).single();
+    if (!current || !["pending","snoozed"].includes(current.status) || !await canSchedule(supabase, organisationId, current.lead_id)) {
+      return NextResponse.json({error:"Cannot resume a stopped or restricted follow-up."},{status:409});
+    }
+  }
   const patch: Record<string, unknown> = {};
   if (body.status) patch.status = body.status;
   if (body.status === "completed") patch.completed_at = new Date().toISOString();
@@ -104,5 +113,6 @@ export async function PATCH(req: NextRequest) {
     .single();
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  await refreshNextFollowUp(supabase, organisationId, data.lead_id);
   return NextResponse.json({ followUp: data });
 }

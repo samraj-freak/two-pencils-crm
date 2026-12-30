@@ -109,7 +109,7 @@ function FollowUpsContent() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    {(lead?.whatsapp || lead?.phone) && (
+                    {!lead?.do_not_contact && !f.title.startsWith("Internal review") && ["pending","snoozed"].includes(f.status) && (lead?.whatsapp || lead?.phone) && (
                       <a
                         href={buildWhatsAppLink(
                           lead.whatsapp || lead.phone,
@@ -121,7 +121,7 @@ function FollowUpsContent() {
                         <Button size="sm" variant="outline"><MessageCircle className="h-3.5 w-3.5 text-emerald-600" /> WhatsApp</Button>
                       </a>
                     )}
-                    {f.status !== "completed" && (
+                    {["pending","snoozed"].includes(f.status) && (
                       <>
                         <Button
                           size="sm"
@@ -151,7 +151,7 @@ function FollowUpsContent() {
               <Label>Lead *</Label>
               <NativeSelect required value={form.lead_id} onChange={(e) => setForm({ ...form, lead_id: e.target.value })}>
                 <option value="">Select lead...</option>
-                {leads.map((l) => <option key={l.id} value={l.id}>{l.business_name} ({l.city || "—"})</option>)}
+                {leads.filter(l => !l.do_not_contact).map((l) => <option key={l.id} value={l.id}>{l.business_name} ({l.city || "—"})</option>)}
               </NativeSelect>
             </div>
             <div><Label>Title *</Label><Input required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></div>
