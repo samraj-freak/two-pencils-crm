@@ -64,7 +64,7 @@ export async function GET() {
         configured: isWhatsAppConfigured(),
         message: isWhatsAppConfigured()
           ? "WhatsApp Business Cloud API credentials configured."
-          : "Disconnected (free click-to-chat wa.me/919962276768 is active).",
+          : "Disconnected (free click-to-chat wa.me/919486465877 is active).",
       },
     },
   });
