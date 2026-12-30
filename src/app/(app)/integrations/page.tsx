@@ -63,12 +63,12 @@ function IntegrationsContent() {
       method: "POST",
     });
     setSyncing(false);
+    await load();
     if (res.error) {
       toast.error(res.error);
       return;
     }
     toast.success(`Gmail synced: ${res.data?.synced ?? 0} new, ${res.data?.skipped ?? 0} already tracked.`);
-    load();
   };
 
   const verifyProvider = async (provider: "ai_provider" | "whatsapp_business") => {
@@ -92,7 +92,7 @@ function IntegrationsContent() {
   };
 
   const googleIntegration = integrations.find((i) => i.provider === "gmail" && i.account_email);
-  const isGoogleConnected = Boolean(googleIntegration);
+  const isGoogleConnected = googleIntegration?.status === "connected" || googleIntegration?.status === "tracking_only";
 
   return (
     <div className="space-y-5">
@@ -102,7 +102,7 @@ function IntegrationsContent() {
         badge={
           isGoogleConnected ? (
             <Badge variant="success">Google Connected ({googleIntegration?.account_email})</Badge>
-          ) : undefined
+          ) : googleIntegration?.status === "error" ? <Badge variant="danger">Gmail sync failed</Badge> : undefined
         }
         actions={
           <div className="flex gap-2">
@@ -113,7 +113,7 @@ function IntegrationsContent() {
               onClick={connectGoogle}
             >
               <Plug className="h-3.5 w-3.5" />
-              {isGoogleConnected ? "Reconnect Google" : "Connect Google OAuth"}
+              {googleIntegration ? "Reconnect Google" : "Connect Google OAuth"}
             </Button>
           </div>
         }

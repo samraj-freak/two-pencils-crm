@@ -146,10 +146,11 @@ export async function POST(_req: NextRequest) {
       }
     }
 
-    await supabase
+    const { error: statusError } = await supabase
       .from("integrations")
-      .update({ last_synced_at: new Date().toISOString(), last_error: null })
+      .update({ status: "tracking_only", last_synced_at: new Date().toISOString(), last_error: null })
       .eq("id", integration.id);
+    if (statusError) throw new Error(statusError.message);
 
     await supabase.from("automation_runs").insert({
       organisation_id: organisationId,

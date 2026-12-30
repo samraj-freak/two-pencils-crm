@@ -24,8 +24,28 @@ export function getGoogleRedirectUri(requestOrigin?: string): string {
   return `${base.replace(/\/$/, "")}/api/integrations/google/callback`;
 }
 
+function googleCredentials() {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) {
+    throw new Error("Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the deployment environment and redeploy.");
+  }
+  return { clientId, clientSecret };
+}
+
+async function tokenError(res: Response) {
+  const body = await res.json().catch(() => null);
+  if (body?.error === "invalid_grant") {
+    return new Error("Google rejected the authorization. Reconnect Google using the original account.");
+  }
+  if (body?.error === "invalid_client" || res.status === 401) {
+    return new Error("Google rejected the OAuth client. Check that GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET match the original Google Cloud web client, then redeploy.");
+  }
+  return new Error(`Google token request failed (${res.status}).`);
+}
+
 export function buildGoogleAuthUrl(state: string, requestOrigin?: string): string {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const { clientId } = googleCredentials();
   const redirectUri = getGoogleRedirectUri(requestOrigin);
 
   if (!clientId) {
@@ -54,8 +74,7 @@ export async function exchangeGoogleCode(
   expires_in: number;
   scope: string;
 }> {
-  const clientId = process.env.GOOGLE_CLIENT_ID!;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET!;
+  const { clientId, clientSecret } = googleCredentials();
   const redirectUri = getGoogleRedirectUri(requestOrigin);
 
   const res = await fetch("https://oauth2.googleapis.com/token", {
@@ -70,26 +89,28 @@ export async function exchangeGoogleCode(
     }),
   });
   if (!res.ok) {
-    throw new Error(`Google token exchange failed (${res.status}).`);
+    throw await tokenError(res);
   }
   return res.json();
 }
 
 export async function refreshGoogleAccessToken(refreshToken: string): Promise<string> {
+  const { clientId, clientSecret } = googleCredentials();
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       refresh_token: refreshToken,
-      client_id: process.env.GOOGLE_CLIENT_ID!,
-      client_secret: process.env.GOOGLE_CLIENT_SECRET!,
+      client_id: clientId,
+      client_secret: clientSecret,
       grant_type: "refresh_token",
     }),
   });
   if (!res.ok) {
-    throw new Error(`Google token refresh failed (${res.status}).`);
+    throw await tokenError(res);
   }
   const data = (await res.json()) as { access_token: string };
+  if (!data?.access_token) throw new Error("Google returned no access token.");
   return data.access_token;
 }
 
