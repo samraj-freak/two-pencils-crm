@@ -10,18 +10,35 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input, Label } from "@/components/ui/input";
+import { Input, Label, NativeSelect } from "@/components/ui/input";
+
+const LEAD_SOURCE_OPTIONS = [
+  "Justdial",
+  "WhatsApp",
+  "Instagram",
+  "Cold Email",
+  "White Label",
+  "Google Maps / Search",
+  "Website",
+  "Referral",
+  "LinkedIn",
+  "Other",
+];
 
 interface ClientRow {
   id: string; client_code: string; business_name: string; contact_person: string | null;
-  email: string | null; phone: string | null; city: string | null; status: string;
+  email: string | null; phone: string | null; city: string | null; industry: string | null;
+  lead_source: string | null; status: string;
   renewal_date: string | null; lifetime_revenue: number; project_count: number;
 }
 
 export default function ClientsPage() {
   const [clients, setClients] = React.useState<ClientRow[]>([]);
   const [open, setOpen] = React.useState(false);
-  const [form, setForm] = React.useState({ business_name: "", contact_person: "", email: "", phone: "", city: "Chennai", industry: "", renewal_date: "" });
+  const [form, setForm] = React.useState({
+    business_name: "", contact_person: "", email: "", phone: "",
+    city: "Chennai", industry: "", lead_source: "", custom_source: "", renewal_date: "",
+  });
 
   const load = React.useCallback(async () => {
     const res = await apiFetch<{ clients: ClientRow[] }>("/api/clients");
@@ -31,11 +48,27 @@ export default function ClientsPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await apiFetch("/api/clients", { method: "POST", body: JSON.stringify(form) });
+    const resolvedSource = form.lead_source === "Other" ? form.custom_source.trim() : form.lead_source;
+    const res = await apiFetch("/api/clients", {
+      method: "POST",
+      body: JSON.stringify({
+        business_name: form.business_name,
+        contact_person: form.contact_person,
+        email: form.email,
+        phone: form.phone,
+        city: form.city,
+        industry: form.industry,
+        lead_source: resolvedSource || null,
+        renewal_date: form.renewal_date,
+      }),
+    });
     if (res.error) { toast.error(res.error); return; }
     toast.success("Client created.");
     setOpen(false);
-    setForm({ business_name: "", contact_person: "", email: "", phone: "", city: "Chennai", industry: "", renewal_date: "" });
+    setForm({
+      business_name: "", contact_person: "", email: "", phone: "",
+      city: "Chennai", industry: "", lead_source: "", custom_source: "", renewal_date: "",
+    });
     load();
   };
 
@@ -61,6 +94,9 @@ export default function ClientsPage() {
                   <Badge variant={c.status === "active" ? "success" : "secondary"}>{c.status}</Badge>
                 </div>
                 <div className="text-[var(--muted-foreground)]">{c.contact_person || "—"} · {c.email || c.phone || "—"}</div>
+                {c.lead_source && (
+                  <div><Badge variant="outline" className="text-[10px]">Source: {c.lead_source}</Badge></div>
+                )}
                 <div className="flex items-center justify-between pt-2 border-t border-[var(--border)]">
                   <span>{c.project_count} project(s)</span>
                   <span className="font-semibold tabular-nums">LTV: {formatINR(c.lifetime_revenue)}</span>
@@ -83,6 +119,25 @@ export default function ClientsPage() {
               <div><Label>Email</Label><Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
               <div><Label>Phone</Label><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></div>
               <div><Label>Industry</Label><Input value={form.industry} onChange={(e) => setForm({ ...form, industry: e.target.value })} /></div>
+              <div>
+                <Label>Lead Source</Label>
+                <NativeSelect value={form.lead_source} onChange={(e) => setForm({ ...form, lead_source: e.target.value })}>
+                  <option value="">Select source...</option>
+                  {LEAD_SOURCE_OPTIONS.map((src) => (
+                    <option key={src} value={src}>{src}</option>
+                  ))}
+                </NativeSelect>
+              </div>
+              {form.lead_source === "Other" && (
+                <div className="col-span-2">
+                  <Label>Custom Lead Source</Label>
+                  <Input
+                    value={form.custom_source}
+                    onChange={(e) => setForm({ ...form, custom_source: e.target.value })}
+                    placeholder="Enter custom source..."
+                  />
+                </div>
+              )}
               <div><Label>Renewal Date</Label><Input type="date" value={form.renewal_date} onChange={(e) => setForm({ ...form, renewal_date: e.target.value })} /></div>
             </div>
             <DialogFooter>

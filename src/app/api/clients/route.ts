@@ -60,6 +60,7 @@ export async function POST(req: NextRequest) {
       whatsapp: body.whatsapp || null,
       website: body.website || null,
       industry: body.industry || null,
+      lead_source: body.lead_source || null,
       city: body.city || null,
       gstin: body.gstin || null,
       renewal_date: body.renewal_date || null,
