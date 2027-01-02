@@ -4,6 +4,7 @@ import { createServerSupabase } from "./server";
 import { isSupabaseConfigured } from "./env";
 import type { RoleKey } from "@/lib/types";
 import { DEFAULT_SCORE_WEIGHTS, type ScoringRules } from "@/lib/domain";
+import { isFullAccessRole } from "@/lib/access";
 
 export interface AuthContext {
   supabase: SupabaseClient;
@@ -12,9 +13,10 @@ export interface AuthContext {
   organisationId: string;
   roleKey: RoleKey;
   fullName: string;
+  moduleAccess: string[] | null;
 }
 
-export async function requireAuth(allowedRoles?: RoleKey[]): Promise<
+export async function requireAuth(allowedRoles?: RoleKey[], moduleKey?: string): Promise<
   | { ok: true; ctx: AuthContext }
   | { ok: false; response: NextResponse }
 > {
@@ -53,7 +55,7 @@ export async function requireAuth(allowedRoles?: RoleKey[]): Promise<
 
   const { data: profile, error: profError } = await supabase
     .from("profiles")
-    .select("id, organisation_id, email, full_name, is_active, roles(key)")
+    .select("id, organisation_id, email, full_name, is_active, module_access, roles(key)")
     .eq("id", user.id)
     .single();
 
@@ -72,12 +74,25 @@ export async function requireAuth(allowedRoles?: RoleKey[]): Promise<
 
   const rolesRel = profile.roles as { key?: RoleKey } | { key?: RoleKey }[] | null;
   const roleKey = (Array.isArray(rolesRel) ? rolesRel[0]?.key : rolesRel?.key) ?? "designer";
+  const moduleAccess = Array.isArray(profile.module_access)
+    ? (profile.module_access as string[])
+    : null;
 
   if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(roleKey)) {
     return {
       ok: false,
       response: NextResponse.json(
         { error: `Access denied for role "${roleKey}".`, code: "FORBIDDEN" },
+        { status: 403 }
+      ),
+    };
+  }
+
+  if (moduleKey && !isFullAccessRole(roleKey) && moduleAccess && !moduleAccess.includes(moduleKey)) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: `Access denied for module "${moduleKey}".`, code: "FORBIDDEN" },
         { status: 403 }
       ),
     };
@@ -92,6 +107,7 @@ export async function requireAuth(allowedRoles?: RoleKey[]): Promise<
       organisationId: profile.organisation_id,
       roleKey,
       fullName: profile.full_name,
+      moduleAccess,
     },
   };
 }

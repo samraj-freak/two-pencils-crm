@@ -21,6 +21,7 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
   let userEmail: string | null = null;
   let userName: string | null = null;
   let userRole: string | null = null;
+  let moduleAccess: string[] | null = null;
 
   if (health.supabaseConfigured) {
     const supabase = await createServerSupabase();
@@ -32,11 +33,14 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
         userEmail = user.email ?? null;
         const { data: profile } = await supabase
           .from("profiles")
-          .select("full_name, roles(key)")
+          .select("full_name, module_access, roles(key)")
           .eq("id", user.id)
           .single();
         if (profile) {
           userName = profile.full_name;
+          moduleAccess = Array.isArray(profile.module_access)
+            ? (profile.module_access as string[])
+            : null;
           const r = profile.roles as { key?: string } | { key?: string }[] | null;
           userRole = (Array.isArray(r) ? r[0]?.key : r?.key) ?? null;
         }
@@ -45,7 +49,13 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
   }
 
   return (
-    <AppShell health={health} userEmail={userEmail} userName={userName} userRole={userRole}>
+    <AppShell
+      health={health}
+      userEmail={userEmail}
+      userName={userName}
+      userRole={userRole}
+      moduleAccess={moduleAccess}
+    >
       {children}
     </AppShell>
   );

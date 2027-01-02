@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { SIDEBAR_SECTIONS } from "@/lib/navigation";
+import { canAccessPath } from "@/lib/access";
 import { BUSINESS_INFO } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
@@ -66,12 +67,14 @@ export function AppShell({
   userEmail,
   userName,
   userRole,
+  moduleAccess,
   health,
 }: {
   children: React.ReactNode;
   userEmail?: string | null;
   userName?: string | null;
   userRole?: string | null;
+  moduleAccess?: string[] | null;
   health: HealthState;
 }) {
   const pathname = usePathname();
@@ -149,7 +152,12 @@ export function AppShell({
       )}
 
       <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-4">
-        {SIDEBAR_SECTIONS.map((section) => (
+        {SIDEBAR_SECTIONS.map((section) => {
+          const allowedItems = section.items.filter((item) =>
+            canAccessPath(userRole, moduleAccess, item.href)
+          );
+          if (allowedItems.length === 0) return null;
+          return (
           <div key={section.title}>
             {(!collapsed || isMobile) && (
               <div className="px-2.5 pb-1 text-[10px] font-semibold tracking-wider text-[var(--muted-foreground)] uppercase">
@@ -157,7 +165,7 @@ export function AppShell({
               </div>
             )}
             <ul className="space-y-0.5">
-              {section.items.map((item) => {
+              {allowedItems.map((item) => {
                 const Icon = item.icon;
                 const active =
                   pathname === item.href ||
@@ -183,7 +191,8 @@ export function AppShell({
               })}
             </ul>
           </div>
-        ))}
+          );
+        })}
       </nav>
 
       <div className="shrink-0 border-t border-[var(--border)] p-2.5">
@@ -306,7 +315,19 @@ export function AppShell({
         )}
 
         <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto">
-          {children}
+          {canAccessPath(userRole, moduleAccess, pathname) ? (
+            children
+          ) : (
+            <div className="mx-auto max-w-md py-16 text-center space-y-3">
+              <div className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-red-500/10 text-red-500">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <h1 className="text-lg font-semibold">Access Restricted</h1>
+              <p className="text-xs text-[var(--muted-foreground)]">
+                Your account does not have permission to view this section. Ask a Super Admin or Founder to grant access in Team Members &amp; Roles.
+              </p>
+            </div>
+          )}
         </main>
       </div>
 
