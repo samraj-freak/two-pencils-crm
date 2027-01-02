@@ -1,3 +1,4 @@
+import {pages,outreach} from "@/lib/reporting";
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/supabase/auth-context";
 import { calculateAnalyticsRates } from "@/lib/domain";
@@ -10,26 +11,27 @@ export async function GET() {
   const { supabase, organisationId } = auth.ctx;
 
   const [leadsRes, emailsRes, meetingsRes, quotesRes, clientsRes, projectsRes, paymentsRes] = await Promise.all([
-    supabase.from("leads").select("id, city, industry, status, lead_source, is_white_label, estimated_value, lost_reason").eq("organisation_id", organisationId).is("deleted_at", null),
-    supabase.from("email_messages").select("lead_id, direction, status, campaign_type").eq("organisation_id", organisationId),
-    supabase.from("meetings").select("lead_id, status").eq("organisation_id", organisationId),
-    supabase.from("quotations").select("status, grand_total").eq("organisation_id", organisationId).is("deleted_at", null),
-    supabase.from("clients").select("id, status").eq("organisation_id", organisationId).is("deleted_at", null),
-    supabase.from("projects").select("service_category, budget, stage").eq("organisation_id", organisationId).is("deleted_at", null),
-    supabase.from("payments").select("amount, payment_date").eq("organisation_id", organisationId),
+    pages((from,to)=>supabase.from("leads").select("id, city, industry, status, lead_source, is_white_label, estimated_value, lost_reason").eq("organisation_id", organisationId).is("deleted_at", null).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("email_messages").select("lead_id, direction, status, campaign_type, is_excluded_from_metrics, sent_at, reply_sentiment").eq("organisation_id", organisationId).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("meetings").select("lead_id, status").eq("organisation_id", organisationId).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("quotations").select("status, grand_total").eq("organisation_id", organisationId).is("deleted_at", null).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("clients").select("id, status").eq("organisation_id", organisationId).is("deleted_at", null).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("projects").select("service_category, budget, stage").eq("organisation_id", organisationId).is("deleted_at", null).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("payments").select("amount, payment_date").eq("organisation_id", organisationId).order("id").range(from,to)),
   ]);
 
   const leads = leadsRes.data ?? [];
-  const emails = emailsRes.data ?? [];
+  const emails = emailsRes.data.filter(outreach);
   const meetings = meetingsRes.data ?? [];
   const quotes = quotesRes.data ?? [];
   const projects = projectsRes.data ?? [];
   const payments = paymentsRes.data ?? [];
 
-  const uniqueContacted = new Set(emails.filter((e) => e.direction === "outbound" && e.lead_id).map((e) => e.lead_id)).size;
-  const uniquePositive = new Set(emails.filter((e) => e.status === "positive_reply" && e.lead_id).map((e) => e.lead_id)).size;
-  const uniqueMeetings = new Set(meetings.filter((m) => m.lead_id).map((m) => m.lead_id)).size;
-  const wonCount = leads.filter((l) => l.status === "won").length;
+  const contacted = new Set(emails.filter((e) => e.direction === "outbound" && e.lead_id).map((e) => e.lead_id));
+  const uniqueContacted = contacted.size;
+  const uniquePositive = new Set(emails.filter((e) => e.status === "positive_reply" && e.direction === "inbound" && e.reply_sentiment !== "auto_reply" && contacted.has(e.lead_id)).map((e) => e.lead_id)).size;
+  const uniqueMeetings = new Set(meetings.filter((m) => contacted.has(m.lead_id)).map((m) => m.lead_id)).size;
+  const wonCount = leads.filter((l) => l.status === "won" && contacted.has(l.id)).length;
   const quotesSent = quotes.filter((q) => ["sent", "viewed", "accepted", "rejected"].includes(q.status)).length;
   const quotesAccepted = quotes.filter((q) => q.status === "accepted").length;
 

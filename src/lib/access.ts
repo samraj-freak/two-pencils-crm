@@ -82,7 +82,7 @@ export const MODULE_DEFINITIONS: ModuleDefinition[] = [
     key: "intelligence",
     label: "Intelligence & Analytics",
     description: "Website audit, lead scoring, market intelligence, analytics, monitor",
-    prefixes: ["/website-audit", "/lead-scoring", "/market-intelligence", "/analytics", "/monitor"],
+    prefixes: ["/website-audit", "/lead-scoring", "/market-intelligence", "/analytics", "/monitor", "/growth"],
   },
   {
     key: "finance",

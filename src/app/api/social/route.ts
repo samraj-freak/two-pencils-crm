@@ -1,0 +1,42 @@
+import {manager,config,database,failure} from "@/lib/studio-server"
+import {candidates,type Discovery} from "@/lib/social-discovery"
+import {discoverySite} from "@/lib/social"
+
+export async function GET(){
+  try{
+    const org=await manager()
+    const db=database()
+    const cache:Record<string,Discovery>=(await config(org,"socialDiscovery"))?.value || {}
+    const data=await candidates(org)
+    const rows=data.filter(l=>cache[l.id]?.website===discoverySite(l))
+      .map(l=>({id:l.id,name:l.business_name,...cache[l.id]}))
+    const e=process.env
+    const bound=e.META_ORGANISATION_ID===org && !!e.META_APP_SECRET && !!e.META_VERIFY_TOKEN
+    const inbox=await db.from("social_events").select("channel,sender,message,state,received_at")
+      .eq("organisation_id",org).order("received_at",{ascending:false}).limit(30)
+    return Response.json({
+      organisationId:org,rows,eligible:data.filter(l=>discoverySite(l)).length,events:inbox.data||[],storage:!inbox.error,
+      scheduled:e.SOCIAL_DISCOVERY!=="false",
+      auto:bound && !inbox.error && e.META_AUTO_REPLY==="true" && /^v\d+\.0$/.test(e.META_GRAPH_VERSION||""),
+      instagram:bound && !!e.INSTAGRAM_ACCESS_TOKEN && !!e.INSTAGRAM_ACCOUNT_ID,
+      whatsapp:bound && !!e.WHATSAPP_API_TOKEN && !!e.WHATSAPP_PHONE_NUMBER_ID
+    })
+  }catch(err){return failure(err)}
+}
+
+export async function POST(req:Request){
+  try{
+    const org=await manager()
+    const {id,handle}=await req.json()
+    if(!(await candidates(org)).some(l=>l.id===id)) throw Error("Lead is no longer eligible.")
+    const row:Discovery=(await config(org,"socialDiscovery"))?.value?.[id]
+    if(!row?.matches?.some(m=>m.handle===handle)) throw Error("Refresh the candidate list.")
+    const {data:lead}=await database().from("leads").select("website,business_email,updated_at")
+      .eq("organisation_id",org).eq("id",id).single().throwOnError()
+    if(discoverySite(lead)!==row.website) throw Error("Lead changed. Check the website again.")
+    await database().from("leads").update({instagram:"@"+handle}).eq("organisation_id",org)
+      .eq("id",id).eq("updated_at",lead.updated_at).is("deleted_at",null).eq("do_not_contact",false)
+      .or('instagram.is.null,instagram.eq.""').select("id").single().throwOnError()
+    return Response.json({ok:true})
+  }catch(err){return failure(err)}
+}

@@ -1,3 +1,4 @@
+import {restriction} from "@/lib/reporting";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, logAuditEvent } from "@/lib/supabase/auth-context";
 import { normaliseEmail } from "@/lib/domain";
@@ -157,9 +158,9 @@ export async function POST(req: NextRequest) {
   }
   const normTo = normaliseEmail(body.to_email);
   const peer = body.direction === "inbound" ? normaliseEmail(body.from_email) : normTo;
-  const {data: contacts, error: lookupError} = await supabase.from("leads").select("id,do_not_contact")
+  const {data: contacts, error: lookupError} = await supabase.from("leads").select("id,status,tags,custom_fields,do_not_contact")
     .eq("organisation_id", organisationId).eq("normalised_email", peer || "").is("deleted_at",null).limit(2);
-  if (lookupError || (body.direction !== "inbound" && contacts?.some(l => l.do_not_contact))) {
+  if (lookupError || (body.direction !== "inbound" && contacts?.some(l => restriction(l)!=="Eligible"))) {
     return NextResponse.json({error:"Recipient on hold or unavailable."},{status:409});
   }
   if (normTo) {

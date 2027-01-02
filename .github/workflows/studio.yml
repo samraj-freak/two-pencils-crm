@@ -1,5 +1,8 @@
 name: Studio sync
 on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/studio.yml"]
   schedule:
     - cron: '13,43 * * * *'
   workflow_dispatch:
@@ -11,13 +14,20 @@ concurrency:
 jobs:
   reconcile:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - name: Run CRM jobs
         shell: bash
         run: |
           set -euo pipefail
           origin=https://two-pencils-crm.vercel.app
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            for attempt in {1..36}; do
+              if curl -fsS --max-time 8 "$origin/api/health" | jq -e --arg sha "$GITHUB_SHA" '.revision==$sha' >/dev/null; then break; fi
+              if [[ "$attempt" == 36 ]]; then echo "Deployment not ready"; exit 1; fi
+              sleep 10
+            done
+          fi
           run_job() {
             local token response payload='{}'
             for page in {1..100}; do
@@ -29,14 +39,14 @@ jobs:
             done
             return 1
           }
-          jobs="sheets gmail calendar scoring"
+          jobs="sheets gmail calendar scoring discovery growth"
           if [[ "$(date -u +%H)" =~ ^(00|06|12|18)$ ]] || [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then jobs="$jobs billing website"; fi
           if [[ "$(date -u +%H)" == 06 ]] || [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then jobs="$jobs rankings"; fi
           failures=0
           for job in $jobs; do
             if ! run_job "$job"; then
               echo "::warning::$job failed. See CRM health."
-              if [[ "$job" != rankings ]]; then failures=1; fi
+              failures=1
             fi
           done
           exit "$failures"

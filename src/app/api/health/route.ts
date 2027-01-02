@@ -33,6 +33,7 @@ export async function GET() {
   }
 
   return NextResponse.json({
+    revision: process.env.VERCEL_GIT_COMMIT_SHA || null,
     status: supabaseConnected ? "ok" : "degraded",
     timestamp: new Date().toISOString(),
     services: {

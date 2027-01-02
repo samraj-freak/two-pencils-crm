@@ -7,6 +7,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { apiFetch, syncGmailPages } from "@/lib/fetcher";
 const jobs = {
+  growth: "Founder report & follow-ups",
+  discovery: "Social discovery",
   sheets: "Google Sheets",
   gmail: "Gmail",
   calendar: "Calendar",

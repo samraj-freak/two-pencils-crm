@@ -1,7 +1,7 @@
+import {pages,outreach} from "@/lib/reporting";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/supabase/auth-context";
 import { calculateAnalyticsRates } from "@/lib/domain";
-import { EXCLUDED_CAMPAIGN_TYPES, type EmailCampaignType } from "@/lib/email-classifier";
 import { toISTDateKey } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -82,18 +82,18 @@ export async function GET(req: NextRequest) {
     profilesRes,
     settingsRes,
   ] = await Promise.all([
-    supabase.from("leads").select("id, business_name, business_email, phone, whatsapp, status, lead_source, city, industry, estimated_value, priority, lead_score, is_white_label, assigned_to, created_at, next_follow_up_at").eq("organisation_id", organisationId).is("deleted_at", null),
-    supabase.from("email_messages").select("id, lead_id, direction, campaign_type, is_excluded_from_metrics, status, sent_at, created_at, reply_sentiment, delivery_evidence").eq("organisation_id", organisationId),
-    supabase.from("follow_ups").select("id, lead_id, assigned_to, title, due_at, status, urgency, channel").eq("organisation_id", organisationId).eq("status", "pending"),
-    supabase.from("meetings").select("id, lead_id, assigned_to, title, attendee_name, start_at, status").eq("organisation_id", organisationId),
-    supabase.from("quotations").select("id, quotation_number, recipient_company, recipient_name, status, grand_total, created_at").eq("organisation_id", organisationId).is("deleted_at", null),
-    supabase.from("clients").select("id, business_name, status").eq("organisation_id", organisationId).is("deleted_at", null),
-    supabase.from("projects").select("id, name, stage, service_category, assigned_to, deadline, budget").eq("organisation_id", organisationId).is("deleted_at", null),
-    supabase.from("invoices").select("id, invoice_number, recipient_company, recipient_name, status, grand_total, paid_amount, balance_due, due_date, issue_date").eq("organisation_id", organisationId).is("deleted_at", null),
-    supabase.from("payments").select("id, amount, payment_date").eq("organisation_id", organisationId),
-    supabase.from("cold_dms").select("id, channel, status, sent_at, created_at").eq("organisation_id", organisationId),
-    supabase.from("expenses").select("id, amount, expense_date").eq("organisation_id", organisationId).is("deleted_at", null),
-    supabase.from("tasks").select("id, title, status, priority, assigned_to, due_date").eq("organisation_id", organisationId),
+    pages((from,to)=>supabase.from("leads").select("id, business_name, business_email, phone, whatsapp, status, lead_source, city, industry, estimated_value, priority, lead_score, is_white_label, assigned_to, created_at, next_follow_up_at").eq("organisation_id", organisationId).is("deleted_at", null).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("email_messages").select("id, lead_id, direction, campaign_type, is_excluded_from_metrics, status, sent_at, created_at, reply_sentiment, delivery_evidence").eq("organisation_id", organisationId).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("follow_ups").select("id, lead_id, assigned_to, title, due_at, status, urgency, channel").eq("organisation_id", organisationId).eq("status", "pending").order("id").range(from,to)),
+    pages((from,to)=>supabase.from("meetings").select("id, lead_id, assigned_to, title, attendee_name, start_at, status").eq("organisation_id", organisationId).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("quotations").select("id, quotation_number, recipient_company, recipient_name, status, grand_total, created_at").eq("organisation_id", organisationId).is("deleted_at", null).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("clients").select("id, business_name, status").eq("organisation_id", organisationId).is("deleted_at", null).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("projects").select("id, name, stage, service_category, assigned_to, deadline, budget").eq("organisation_id", organisationId).is("deleted_at", null).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("invoices").select("id, invoice_number, recipient_company, recipient_name, status, grand_total, paid_amount, balance_due, due_date, issue_date").eq("organisation_id", organisationId).is("deleted_at", null).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("payments").select("id, amount, payment_date").eq("organisation_id", organisationId).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("cold_dms").select("id, channel, status, sent_at, created_at").eq("organisation_id", organisationId).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("expenses").select("id, amount, expense_date").eq("organisation_id", organisationId).is("deleted_at", null).order("id").range(from,to)),
+    pages((from,to)=>supabase.from("tasks").select("id, title, status, priority, assigned_to, due_date").eq("organisation_id", organisationId).order("id").range(from,to)),
     supabase.from("automation_runs").select("id, automation_name, status, started_at").eq("organisation_id", organisationId).order("started_at", { ascending: false }).limit(50),
     supabase.from("integrations").select("provider, display_name, status, last_synced_at, last_error").eq("organisation_id", organisationId),
     supabase.from("profiles").select("id, full_name, email, is_active").eq("organisation_id", organisationId).eq("is_active", true),
@@ -133,11 +133,7 @@ export async function GET(req: NextRequest) {
     return t >= new Date(todayStart).getTime() && t <= new Date(todayEnd).getTime();
   };
 
-  const isIncludedOutreach = (e: { campaign_type?: string | null; is_excluded_from_metrics?: boolean | null }) =>
-    !e.is_excluded_from_metrics &&
-    !EXCLUDED_CAMPAIGN_TYPES.has((e.campaign_type || "unclassified") as EmailCampaignType);
-
-  const outreachEmails = emails.filter(isIncludedOutreach);
+  const outreachEmails = emails.filter(outreach);
   const outreachInRange = outreachEmails.filter((e) => inRange(e.sent_at || e.created_at));
 
   const coldSentToday = outreachEmails.filter(
@@ -168,11 +164,12 @@ export async function GET(req: NextRequest) {
   ).length;
   const coldDmsTotal = coldDms.filter((d) => d.status !== "draft").length;
 
-  const uniqueContacted = new Set(
+  const contacted = new Set(
     outreachInRange.filter((e) => e.direction === "outbound" && e.lead_id).map((e) => e.lead_id)
-  ).size;
+  );
+  const uniqueContacted = contacted.size;
   const uniquePositiveReplies = new Set(
-    outreachInRange.filter((e) => e.status === "positive_reply" && e.lead_id).map((e) => e.lead_id)
+    outreachInRange.filter((e) => e.status === "positive_reply" && e.direction === "inbound" && e.reply_sentiment !== "auto_reply" && contacted.has(e.lead_id)).map((e) => e.lead_id)
   ).size;
   const uniqueGenuineReplies = new Set(
     outreachInRange
@@ -181,7 +178,7 @@ export async function GET(req: NextRequest) {
           e.direction === "inbound" &&
           e.reply_sentiment !== "auto_reply" &&
           ["replied", "positive_reply", "negative_reply"].includes(e.status) &&
-          e.lead_id
+          contacted.has(e.lead_id)
       )
       .map((e) => e.lead_id)
   ).size;
@@ -197,8 +194,8 @@ export async function GET(req: NextRequest) {
   const rates = calculateAnalyticsRates({
     uniqueContacted,
     uniquePositiveReplies,
-    uniqueMeetingsBooked: new Set(meetings.filter((m) => m.lead_id).map((m) => m.lead_id)).size,
-    wonClients: wonLeads,
+    uniqueMeetingsBooked: new Set(meetings.filter((m) => contacted.has(m.lead_id)).map((m) => m.lead_id)).size,
+    wonClients: leads.filter(l=>l.status==="won" && contacted.has(l.id)).length,
     quotationsSent: quotesSent,
     quotationsAccepted: quotesAccepted,
   });
@@ -335,8 +332,8 @@ export async function GET(req: NextRequest) {
       previous: leads.filter((l) => inPrevRange(l.created_at)).length,
     },
     emails: {
-      current: emails.filter((e) => e.direction === "outbound" && inRange(e.sent_at || e.created_at)).length,
-      previous: emails.filter((e) => e.direction === "outbound" && inPrevRange(e.sent_at || e.created_at)).length,
+      current: outreachEmails.filter((e) => e.direction === "outbound" && inRange(e.sent_at || e.created_at)).length,
+      previous: outreachEmails.filter((e) => e.direction === "outbound" && inPrevRange(e.sent_at || e.created_at)).length,
     },
     revenue: {
       current: payments.filter((p) => inRange(p.payment_date)).reduce((s, p) => s + Number(p.amount || 0), 0),
@@ -388,7 +385,7 @@ export async function GET(req: NextRequest) {
     urgentLeads: leads
       .filter((l) => !["won", "lost"].includes(l.status) && (l.priority === "urgent" || l.lead_score >= 80))
       .slice(0, 5),
-    positiveReplies: emails.filter((e) => e.status === "positive_reply").slice(0, 5),
+    positiveReplies: outreachEmails.filter((e) => e.status === "positive_reply").slice(0, 5),
     overdueFollowUps: followUps.filter((f) => new Date(f.due_at).getTime() < nowMs).slice(0, 5),
     upcomingMeetings: meetings
       .filter((m) => m.status === "scheduled" && new Date(m.start_at).getTime() >= nowMs)

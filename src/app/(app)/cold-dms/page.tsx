@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { toast } from "sonner";
+import SocialPanel from "./social-panel";
 import {
   MessageCircle,
   Instagram,
@@ -258,6 +259,7 @@ export default function ColdDmsPage() {
         }
       />
 
+      <SocialPanel />
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         <StatCard label="Total Cold DMs" value={summary.total} icon={MessageCircle} />
         <StatCard label="DMs Today" value={summary.today} icon={Sparkles} accent />

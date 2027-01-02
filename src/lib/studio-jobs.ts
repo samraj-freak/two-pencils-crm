@@ -117,6 +117,7 @@ export async function sheets(org: string) {
     const fields = {
       sheet,
       source_stage: stage,
+      sheet_restriction: blocked ? "blocked" : hold ? "hold" : "clear",
       action,
       due: reply?.[8] || "",
       market: row?.[6] || l?.custom_fields?.market || "",
@@ -145,10 +146,10 @@ export async function sheets(org: string) {
       const tags =
         hold && !blocked
           ? [...new Set([...(l.tags || []), "Outreach hold"])]
-          : l.tags;
+          : (l.tags || []).filter((tag:string)=>tag!=="Outreach hold" || l.do_not_contact);
       if (
         status === l.status &&
-        (!hold || l.do_not_contact) &&
+        (!blocked || l.do_not_contact) &&
         Object.entries(fields).every(([k, v]) => l.custom_fields[k] === v)
       )
         continue;
@@ -162,7 +163,7 @@ export async function sheets(org: string) {
           status,
           custom_fields,
           tags,
-          do_not_contact: hold || l.do_not_contact,
+          do_not_contact: blocked || l.do_not_contact,
         })
         .eq("organisation_id", org)
         .eq("id", l.id)
@@ -197,7 +198,7 @@ export async function sheets(org: string) {
             status: next,
             is_white_label: row?.[1] === "WHITE_LABEL",
             custom_fields: fields,
-            do_not_contact: hold,
+            do_not_contact: blocked,
             data_origin: "sheets_sync",
             source_url: row?.[5] || null,
             country: null,

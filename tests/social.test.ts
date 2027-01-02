@@ -1,0 +1,32 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import {profiles,incoming,intent,discoverySite} from "../src/lib/social.ts"
+
+test("prefer explicit websites and exclude personal mail hosts",()=>{
+ assert.equal(discoverySite({business_email:"a@gmail.com"}),"")
+ assert.equal(discoverySite({business_email:"a@agency.example"}),"https://agency.example")
+ assert.equal(discoverySite({business_email:"a@agency.example",website:"studio.example"}),"studio.example")
+})
+
+test("rank official links ahead of unrelated profiles without guessing handles",()=>{
+ const html=["other","acme.design","Acme","acme","p","reels","stories/123"].map(h=>'<a href="https://instagram.com/'+h+'/"></a>').join("")
+ assert.deepEqual(profiles(html,"Acme","acme.in").map(m=>m.handle),["acme","acme.design","other"])
+ assert.deepEqual(profiles('<a href="https://instagram.com.evil.invalid/user">',"Acme","acme.in"),[])
+})
+test("Instagram rejects other accounts and echoes",()=>{
+ const msg={sender:{id:"99881"},recipient:{id:"12345"},timestamp:1000,message:{text:"price",mid:"abc"}}
+ const payload={object:"instagram",entry:[{id:"12345",messaging:[msg,{...msg,message:{...msg.message,is_echo:true}}]}]}
+ assert.equal(incoming(payload,"12345").length,1)
+ assert.equal(incoming(payload,"54321").length,0)
+})
+test("WhatsApp distinguishes messages from status callbacks",()=>{
+ const payload={object:"whatsapp_business_account",entry:[{id:"55",changes:[{value:{metadata:{phone_number_id:"88"},messages:[{type:"text",from:"123456",id:"wa",timestamp:"200",text:{body:"STOP"}}]}},{value:{metadata:{phone_number_id:"88"}}}]}]}
+ assert.equal(incoming(payload,undefined,"88")[0].time,200000)
+ assert.equal(incoming(payload,undefined,"87").length,0)
+})
+test("only exact enquiry keywords receive a reply",()=>{
+ assert.equal(intent("Price?"),"enquiry")
+ assert.equal(intent("stop sending pricing"),"stop")
+ assert.equal(intent("not interested in pricing"),"review")
+ assert.equal(intent("speak to a human"),"review")
+})

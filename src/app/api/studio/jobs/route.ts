@@ -1,3 +1,4 @@
+import {growth,notifyManagers} from "@/lib/growth";
 import { NextRequest, NextResponse } from "next/server";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { manager, database, failure, config, save } from "@/lib/studio-server";
@@ -10,8 +11,11 @@ import {
   scoreLeads,
 } from "@/lib/studio-jobs";
 import { syncPage } from "@/lib/sync-page";
+import { discover } from "@/lib/social-discovery";
 export const maxDuration = 60;
 const jobs = {
+  growth,
+  discovery: discover,
   sheets,
   calendar,
   billing,
@@ -32,7 +36,7 @@ async function scheduled(token: string) {
     payload.repository_id !== "1518388584" ||
     payload.workflow_ref !==
       "samraj-freak/two-pencils-crm/.github/workflows/studio.yml@refs/heads/main" ||
-    !["schedule", "workflow_dispatch"].includes(String(payload.event_name)) ||
+    !["schedule", "workflow_dispatch","push"].includes(String(payload.event_name)) ||
     payload.ref !== "refs/heads/main"
   )
     throw Error("Invalid scheduler");
@@ -52,6 +56,8 @@ export async function POST(req: NextRequest) {
       ? await scheduled(token.slice(7))
       : await manager();
     const name = req.nextUrl.searchParams.get("job") || "";
+    if (name === "discovery" && token?.startsWith("Bearer ") && process.env.SOCIAL_DISCOVERY === "false")
+      return NextResponse.json({ skipped: true });
     if (!Object.hasOwn(jobs, name) && name !== "gmail")
       throw Error("Unknown job");
     if (name === "gmail") {
@@ -65,6 +71,7 @@ export async function POST(req: NextRequest) {
           });
       }
       if (!result.ok) {
+        await notifyManagers(org,"Sync failed · Gmail","Check Google access and retry.","/monitor");
         await database()
           .from("automation_runs")
           .insert({
@@ -126,6 +133,7 @@ export async function POST(req: NextRequest) {
         .eq("id", run.id);
       const old = await config(org, "health." + name);
       await save(org, "health." + name, { ...old?.value, error: message });
+      await notifyManagers(org,"Sync failed · "+name,"Review the latest run and retry from Site & sync health.","/monitor");
       throw Error(message);
     }
   } catch (err) {

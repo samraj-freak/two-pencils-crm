@@ -1,3 +1,4 @@
+import {restriction} from "@/lib/reporting";
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/supabase/auth-context";
 import { suggestion } from "@/lib/studio";
@@ -17,7 +18,7 @@ export async function GET(req: Request) {
     const { data: leads, error } = await db
       .from("leads")
       .select(
-        "id,business_name,lead_code,status,normalised_email,normalised_phone,normalised_domain,do_not_contact,next_follow_up_at,lead_score",
+        "id,business_name,lead_code,status,normalised_email,normalised_phone,normalised_domain,custom_fields,tags,do_not_contact,next_follow_up_at,lead_score",
       )
       .eq("organisation_id", org)
       .is("deleted_at", null)
@@ -41,7 +42,7 @@ export async function GET(req: Request) {
       const blocked =
         !blocks ||
         !mail ||
-        l.do_not_contact ||
+        restriction(l)!=="Eligible" ||
         blocks.some((b) => b.normalised_email === l.normalised_email);
       const latest = mail?.find(
         (m) => m.lead_id === l.id && m.reply_sentiment !== "auto_reply",

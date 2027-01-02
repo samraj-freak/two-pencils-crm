@@ -1,3 +1,5 @@
+import {pages} from "@/lib/reporting";
+import {toISTDateKey} from "@/lib/utils";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, logAuditEvent } from "@/lib/supabase/auth-context";
 import { normalisePhone } from "@/lib/domain";
@@ -28,24 +30,22 @@ export async function GET(req: NextRequest) {
   const q = (req.nextUrl.searchParams.get("q") || "").trim().toLowerCase();
 
   const [dmsRes, leadsRes] = await Promise.all([
-    supabase
+    pages((from,to)=>supabase
       .from("cold_dms")
       .select("*, leads(id, lead_code, business_name, contact_person, phone, whatsapp, instagram, industry, city, status)")
       .eq("organisation_id", organisationId)
       .order("created_at", { ascending: false })
-      .limit(500),
-    supabase
+      .order("id").range(from,to)),
+    pages((from,to)=>supabase
       .from("leads")
       .select("id, lead_code, business_name, contact_person, phone, whatsapp, instagram, industry, city, status")
       .eq("organisation_id", organisationId)
       .is("deleted_at", null)
       .order("created_at", { ascending: false })
-      .limit(500),
+      .order("id").range(from,to)),
   ]);
 
-  if (dmsRes.error) {
-    return NextResponse.json({ error: dmsRes.error.message }, { status: 500 });
-  }
+
 
   const allDms = dmsRes.data ?? [];
   const filtered = allDms.filter((dm) => {
@@ -58,13 +58,14 @@ export async function GET(req: NextRequest) {
     return true;
   });
 
-  const todayPrefix = new Date().toISOString().slice(0, 10);
+  const todayPrefix = toISTDateKey(new Date());
+  const sent = allDms.filter(d=>d.status!=="draft" && d.sent_at);
   const summary = {
-    total: allDms.length,
-    today: allDms.filter((d) => String(d.sent_at || d.created_at).startsWith(todayPrefix)).length,
-    instagram: allDms.filter((d) => d.channel === "instagram").length,
-    whatsapp: allDms.filter((d) => d.channel === "whatsapp").length,
-    positive: allDms.filter((d) => ["positive_reply", "interested", "meeting_booked", "converted"].includes(d.status)).length,
+    total: sent.length,
+    today: sent.filter((d) => toISTDateKey(new Date(d.sent_at))===todayPrefix).length,
+    instagram: sent.filter((d) => d.channel === "instagram").length,
+    whatsapp: sent.filter((d) => d.channel === "whatsapp").length,
+    positive: sent.filter((d) => ["positive_reply", "interested", "meeting_booked", "converted"].includes(d.status)).length,
   };
 
   return NextResponse.json({
