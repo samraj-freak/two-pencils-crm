@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/supabase/auth-context";
 import { calculateAnalyticsRates } from "@/lib/domain";
+import { EXCLUDED_CAMPAIGN_TYPES, type EmailCampaignType } from "@/lib/email-classifier";
 import { toISTDateKey } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -41,6 +42,9 @@ function resolveDateRange(range: string | null, startParam: string | null, endPa
     const [yr, mo] = todayIST.split("-");
     return { from: startOfDay(`${yr}-${mo}-01`), to: endOfDay(todayIST) };
   }
+  if (range === "all") {
+    return { from: new Date(0), to: endOfDay(todayIST) };
+  }
   return { from: startOfDay(todayIST), to: endOfDay(todayIST) };
 }
 
@@ -79,7 +83,7 @@ export async function GET(req: NextRequest) {
     settingsRes,
   ] = await Promise.all([
     supabase.from("leads").select("id, business_name, business_email, phone, whatsapp, status, lead_source, city, industry, estimated_value, priority, lead_score, is_white_label, assigned_to, created_at, next_follow_up_at").eq("organisation_id", organisationId).is("deleted_at", null),
-    supabase.from("email_messages").select("id, lead_id, direction, campaign_type, status, sent_at, created_at, reply_sentiment, delivery_evidence").eq("organisation_id", organisationId),
+    supabase.from("email_messages").select("id, lead_id, direction, campaign_type, is_excluded_from_metrics, status, sent_at, created_at, reply_sentiment, delivery_evidence").eq("organisation_id", organisationId),
     supabase.from("follow_ups").select("id, lead_id, assigned_to, title, due_at, status, urgency, channel").eq("organisation_id", organisationId).eq("status", "pending"),
     supabase.from("meetings").select("id, lead_id, assigned_to, title, attendee_name, start_at, status").eq("organisation_id", organisationId),
     supabase.from("quotations").select("id, quotation_number, recipient_company, recipient_name, status, grand_total, created_at").eq("organisation_id", organisationId).is("deleted_at", null),
@@ -129,23 +133,62 @@ export async function GET(req: NextRequest) {
     return t >= new Date(todayStart).getTime() && t <= new Date(todayEnd).getTime();
   };
 
-  const coldSentToday = emails.filter(
+  const isIncludedOutreach = (e: { campaign_type?: string | null; is_excluded_from_metrics?: boolean | null }) =>
+    !e.is_excluded_from_metrics &&
+    !EXCLUDED_CAMPAIGN_TYPES.has((e.campaign_type || "unclassified") as EmailCampaignType);
+
+  const outreachEmails = emails.filter(isIncludedOutreach);
+  const outreachInRange = outreachEmails.filter((e) => inRange(e.sent_at || e.created_at));
+
+  const coldSentToday = outreachEmails.filter(
     (e) => e.direction === "outbound" && e.campaign_type === "direct_cold" && isToday(e.sent_at || e.created_at)
   ).length;
-  const whiteLabelSentToday = emails.filter(
+  const whiteLabelSentToday = outreachEmails.filter(
     (e) => e.direction === "outbound" && e.campaign_type === "white_label" && isToday(e.sent_at || e.created_at)
   ).length;
+  const totalDirectOutreach = outreachInRange.filter(
+    (e) => e.direction === "outbound" && e.campaign_type === "direct_cold"
+  ).length;
+  const totalWhiteLabelOutreach = outreachInRange.filter(
+    (e) => e.direction === "outbound" && e.campaign_type === "white_label"
+  ).length;
+  const followUpsSent = outreachInRange.filter(
+    (e) => e.direction === "outbound" && e.campaign_type === "follow_up"
+  ).length;
+  const negativeRepliesCount = outreachInRange.filter(
+    (e) => e.status === "negative_reply"
+  ).length;
+  const bouncesCount = outreachInRange.filter(
+    (e) => e.status === "bounced" && e.delivery_evidence?.delivery_status !== "delayed"
+  ).length;
+  const warmupExcludedCount = emails.filter((e) => e.campaign_type === "warm_up").length;
+  const unclassifiedReviewCount = emails.filter((e) => e.campaign_type === "unclassified").length;
   const coldDmsToday = coldDms.filter(
     (d) => d.status !== "draft" && isToday(d.sent_at || d.created_at)
   ).length;
   const coldDmsTotal = coldDms.filter((d) => d.status !== "draft").length;
 
   const uniqueContacted = new Set(
-    emails.filter((e) => e.direction === "outbound" && e.lead_id).map((e) => e.lead_id)
+    outreachInRange.filter((e) => e.direction === "outbound" && e.lead_id).map((e) => e.lead_id)
   ).size;
   const uniquePositiveReplies = new Set(
-    emails.filter((e) => e.status === "positive_reply" && e.lead_id).map((e) => e.lead_id)
+    outreachInRange.filter((e) => e.status === "positive_reply" && e.lead_id).map((e) => e.lead_id)
   ).size;
+  const uniqueGenuineReplies = new Set(
+    outreachInRange
+      .filter(
+        (e) =>
+          e.direction === "inbound" &&
+          e.reply_sentiment !== "auto_reply" &&
+          ["replied", "positive_reply", "negative_reply"].includes(e.status) &&
+          e.lead_id
+      )
+      .map((e) => e.lead_id)
+  ).size;
+  const replyRate =
+    uniqueContacted > 0
+      ? Math.round((uniqueGenuineReplies / uniqueContacted) * 1000) / 10
+      : null;
   const wonLeads = leads.filter((l) => l.status === "won").length;
   const lostLeads = leads.filter((l) => l.status === "lost").length;
   const quotesSent = quotations.filter((q) => ["sent", "viewed", "accepted", "rejected"].includes(q.status)).length;
@@ -183,7 +226,7 @@ export async function GET(req: NextRequest) {
     .map(([date, count]) => ({ date, count }));
 
   const emailPerfMap = new Map<string, { date: string; sent: number; replied: number; bounced: number }>();
-  for (const e of emails) {
+  for (const e of outreachEmails) {
     const dt = e.sent_at || e.created_at;
     if (!inRange(dt)) continue;
     const k = toISTDateKey(dt);
@@ -247,10 +290,11 @@ export async function GET(req: NextRequest) {
   const nowMs = Date.now();
   const todayEndMs = new Date(todayEnd).getTime();
   const newLeadsToday = leads.filter((l) => isToday(l.created_at)).length;
-  const humanReplies = emails.filter(
+  const humanReplies = outreachInRange.filter(
     (e) =>
+      e.direction === "inbound" &&
       e.reply_sentiment !== "auto_reply" &&
-      (e.status === "replied" || e.status === "positive_reply")
+      (e.status === "replied" || e.status === "positive_reply" || e.status === "negative_reply")
   ).length;
   const followUpsDueToday = followUps.filter((f) => new Date(f.due_at).getTime() <= todayEndMs).length;
   const monthlyExpenses = expenses
@@ -367,10 +411,20 @@ export async function GET(req: NextRequest) {
       newLeadsToday,
       coldEmailsSentToday: coldSentToday,
       whiteLabelEmailsSentToday: whiteLabelSentToday,
+      totalDirectOutreach,
+      totalWhiteLabelOutreach,
+      followUpsSent,
+      uniqueProspectsContacted: uniqueContacted,
       coldDmsToday,
       coldDmsTotal,
       positiveReplies: uniquePositiveReplies,
+      negativeReplies: negativeRepliesCount,
+      bounces: bouncesCount,
       humanReplies,
+      warmupExcluded: warmupExcludedCount,
+      unclassifiedReview: unclassifiedReviewCount,
+      replyRate,
+      positiveReplyRate: rates.positiveReplyRate,
       interestedProspects: leads.filter((l) => l.status === "interested").length,
       meetingsBooked: meetings.filter((m) => m.status !== "cancelled").length,
       pendingFollowUps: followUps.length,

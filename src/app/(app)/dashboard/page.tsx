@@ -180,6 +180,7 @@ export default function DashboardPage() {
               <option value="30d">Last 30 days</option>
               <option value="this_month">This month</option>
               <option value="last_month">Last month</option>
+              <option value="all">All time</option>
               <option value="custom">Custom range</option>
             </NativeSelect>
             {range === "custom" && (
@@ -206,6 +207,82 @@ export default function DashboardPage() {
               <StatCard key={c.label} label={c.label} value={c.value} subtext={c.subtext} icon={c.icon} href={c.href} accent={c.accent} />
             ))}
           </div>
+
+          {/* Verified Outreach & Warm-up Exclusion Breakdown */}
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm">Verified Outreach &amp; Reconciliation Metrics</CardTitle>
+              <CardDescription>
+                Excludes warm-up, internal, transactional, client, and unclassified emails. Every metric opens its filtered records.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-xs">
+              <Link href="/cold-emails?type=direct_cold" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Today Cold (Target 20)</div>
+                <div className="text-base font-semibold mt-0.5">{k.coldEmailsSentToday ?? 0} / 20</div>
+              </Link>
+              <Link href="/cold-emails?type=white_label" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Today WL (Target 5)</div>
+                <div className="text-base font-semibold mt-0.5">{k.whiteLabelEmailsSentToday ?? 0} / 5</div>
+              </Link>
+              <Link href="/cold-emails?type=direct_cold" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Total Direct</div>
+                <div className="text-base font-semibold mt-0.5">{k.totalDirectOutreach ?? 0}</div>
+              </Link>
+              <Link href="/cold-emails?type=white_label" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Total White-Label</div>
+                <div className="text-base font-semibold mt-0.5">{k.totalWhiteLabelOutreach ?? 0}</div>
+              </Link>
+              <Link href="/cold-emails?type=follow_up" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Follow-ups Sent</div>
+                <div className="text-base font-semibold mt-0.5">{k.followUpsSent ?? 0}</div>
+              </Link>
+              <Link href="/leads" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Unique Contacted</div>
+                <div className="text-base font-semibold mt-0.5">{k.uniqueProspectsContacted ?? 0}</div>
+              </Link>
+              <Link href="/cold-emails?filter=replied" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Genuine Replies</div>
+                <div className="text-base font-semibold mt-0.5">{k.humanReplies ?? 0}</div>
+              </Link>
+              <Link href="/cold-emails?filter=positive" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Positive Replies</div>
+                <div className="text-base font-semibold mt-0.5">{k.positiveReplies ?? 0}</div>
+              </Link>
+              <Link href="/cold-emails?filter=negative" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Negative Replies</div>
+                <div className="text-base font-semibold mt-0.5">{k.negativeReplies ?? 0}</div>
+              </Link>
+              <Link href="/cold-emails?filter=bounced" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Bounces</div>
+                <div className="text-base font-semibold mt-0.5">{k.bounces ?? 0}</div>
+              </Link>
+              <Link href="/meetings" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Meetings Booked</div>
+                <div className="text-base font-semibold mt-0.5">{k.meetingsBooked ?? 0}</div>
+              </Link>
+              <Link href="/analytics" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Reply Rate</div>
+                <div className="text-base font-semibold mt-0.5">{formatPercent(k.replyRate)}</div>
+              </Link>
+              <Link href="/analytics" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Positive Reply Rate</div>
+                <div className="text-base font-semibold mt-0.5">{formatPercent(k.positiveReplyRate)}</div>
+              </Link>
+              <Link href="/analytics" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Conversion Rate</div>
+                <div className="text-base font-semibold mt-0.5">{formatPercent(k.conversionRate)}</div>
+              </Link>
+              <Link href="/cold-emails?type=warm_up" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Warm-up Excluded</div>
+                <div className="text-base font-semibold mt-0.5">{k.warmupExcluded ?? 0}</div>
+              </Link>
+              <Link href="/cold-emails?type=unclassified" className="rounded-lg border border-[var(--border)] p-2.5 hover:border-[#FF5C35]">
+                <div className="text-[10px] text-[var(--muted-foreground)]">Unclassified Review</div>
+                <div className="text-base font-semibold mt-0.5">{k.unclassifiedReview ?? 0}</div>
+              </Link>
+            </CardContent>
+          </Card>
 
           {/* 3-Column Daily Decision Grid */}
           {data.dailyDecision && (

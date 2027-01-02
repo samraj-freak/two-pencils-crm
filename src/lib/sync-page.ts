@@ -9,6 +9,8 @@ import {
   singleMailbox,
 } from "@/lib/google";
 import { normaliseEmail } from "@/lib/domain";
+import { classifyEmailMessage, normaliseWarmupRules } from "@/lib/email-classifier";
+import { loadGoogleSheetOutreachMap } from "@/lib/email-reconcile";
 
 const PROTECTED_STAGES = new Set([
   "interested",
@@ -74,29 +76,67 @@ export async function syncPage(
           .filter((v): v is string => !!v),
       ),
     ];
-    const { data: candidates, error: candidateError } = await supabase
-      .from("leads")
-      .select(
-        "id,normalised_email,status,is_white_label,first_contacted_at,last_contacted_at",
-      )
-      .eq("organisation_id", organisationId)
-      .is("deleted_at", null)
-      .in("normalised_email", addresses.length ? addresses : [""]);
+    const [
+      { data: candidates, error: candidateError },
+      { data: tracked, error: lookupError },
+      { data: rulesRow },
+      { data: clientsRows },
+      { data: profileRows },
+      sheetMap,
+    ] = await Promise.all([
+      supabase
+        .from("leads")
+        .select(
+          "id,normalised_email,status,is_white_label,first_contacted_at,last_contacted_at",
+        )
+        .eq("organisation_id", organisationId)
+        .is("deleted_at", null)
+        .in("normalised_email", addresses.length ? addresses : [""]),
+      supabase
+        .from("email_messages")
+        .select("gmail_message_id,lead_id")
+        .eq("organisation_id", organisationId)
+        .in(
+          "gmail_message_id",
+          messages.length ? messages.map((m) => m.id) : [""],
+        ),
+      supabase
+        .from("settings")
+        .select("value")
+        .eq("organisation_id", organisationId)
+        .eq("key", "warmup_exclusion_rules")
+        .maybeSingle(),
+      supabase
+        .from("clients")
+        .select("email")
+        .eq("organisation_id", organisationId)
+        .is("deleted_at", null),
+      supabase
+        .from("profiles")
+        .select("email")
+        .eq("organisation_id", organisationId),
+      loadGoogleSheetOutreachMap(supabase, organisationId),
+    ]);
     if (candidateError) throw new Error(candidateError.message);
-    const { data: tracked, error: lookupError } = await supabase
-      .from("email_messages")
-      .select("gmail_message_id,lead_id")
-      .eq("organisation_id", organisationId)
-      .in(
-        "gmail_message_id",
-        messages.length ? messages.map((m) => m.id) : [""],
-      );
     if (lookupError) throw new Error(lookupError.message);
     const byId = new Map(tracked?.map((m) => [m.gmail_message_id, m]));
+    const warmupRules = normaliseWarmupRules(rulesRow?.value);
+    const clientEmails = new Set(
+      (clientsRows ?? [])
+        .map((c) => normaliseEmail(c.email))
+        .filter((v): v is string => Boolean(v)),
+    );
+    const internalEmails = new Set(
+      (profileRows ?? [])
+        .map((p) => normaliseEmail(p.email))
+        .filter((v): v is string => Boolean(v)),
+    );
 
     let synced = 0;
     let skipped = scanned - messages.length;
     let failed = 0;
+    let excluded = 0;
+    let unclassified = 0;
 
     for (const msg of messages) {
       const previous = byId.get(msg.id);
@@ -110,10 +150,29 @@ export async function syncPage(
         (c) => norm && c.normalised_email === norm,
       );
       const lead = matches?.length === 1 ? matches[0] : null;
-      if (!lead) {
-        skipped++;
-        continue;
-      }
+      const sheetSegment = norm ? (sheetMap.get(norm) ?? null) : null;
+      const classification = classifyEmailMessage(
+        {
+          direction: msg.direction,
+          fromEmail: msg.from,
+          toEmail: msg.to,
+          subject: msg.subject,
+          bodyText: msg.snippet,
+          gmailLabels: msg.labelIds ?? [],
+          isBounce: msg.isBounce,
+          sentAt: msg.date,
+        },
+        warmupRules,
+        {
+          lead,
+          isClientEmail: norm ? clientEmails.has(norm) : false,
+          internalEmails,
+          sheetSegment,
+          hasPriorOutboundToLead: Boolean(lead?.first_contacted_at),
+        },
+      );
+      if (classification.isExcluded) excluded += 1;
+      if (classification.campaignType === "unclassified") unclassified += 1;
       const label = msg.isBounce
         ? "bounced"
         : msg.direction === "outbound"
@@ -139,15 +198,25 @@ export async function syncPage(
           )
           .throwOnError();
       }
-      if (previous) {
+      if (previous && lead) {
         const { error } = await supabase
           .from("email_messages")
-          .update({ lead_id: lead.id })
+          .update({
+            lead_id: lead.id,
+            campaign_type: classification.campaignType,
+            is_excluded_from_metrics: classification.isExcluded,
+            classification_reason: classification.reason,
+            sheet_matched: Boolean(sheetSegment),
+          })
           .eq("organisation_id", organisationId)
           .eq("gmail_message_id", msg.id)
           .is("lead_id", null);
         if (error) failed++;
         else synced++;
+        continue;
+      }
+      if (previous) {
+        skipped++;
         continue;
       }
 
@@ -161,7 +230,11 @@ export async function syncPage(
             organisation_id: organisationId,
             lead_id: lead?.id ?? null,
             direction: msg.direction,
-            campaign_type: lead?.is_white_label ? "white_label" : "direct_cold",
+            campaign_type: classification.campaignType,
+            is_excluded_from_metrics: classification.isExcluded,
+            classification_reason: classification.reason,
+            gmail_labels: msg.labelIds ?? [],
+            sheet_matched: Boolean(sheetSegment),
             status,
             reply_sentiment: automatic
               ? "auto_reply"
@@ -288,6 +361,11 @@ export async function syncPage(
           status: "tracking_only",
           last_synced_at: new Date().toISOString(),
           last_error: null,
+          config: {
+            ...(typeof integration.config === "object" && integration.config ? integration.config : {}),
+            last_excluded_count: excluded,
+            last_unclassified_count: unclassified,
+          },
         })
         .eq("id", integration.id);
       if (statusError) throw new Error(statusError.message);
@@ -302,7 +380,7 @@ export async function syncPage(
       records_processed: scanned,
       records_succeeded: synced,
       records_failed: failed,
-      metadata: { skipped, more_pages: !!nextPageToken },
+      metadata: { skipped, excluded, unclassified, more_pages: !!nextPageToken },
       completed_at: new Date().toISOString(),
     });
 
@@ -315,6 +393,8 @@ export async function syncPage(
       fetched: scanned,
       synced,
       skipped,
+      excluded,
+      unclassified,
       failed,
       nextPageToken,
     });

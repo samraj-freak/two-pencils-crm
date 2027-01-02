@@ -2,33 +2,60 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, logAuditEvent } from "@/lib/supabase/auth-context";
 import { normaliseEmail } from "@/lib/domain";
 import { BUSINESS_INFO } from "@/lib/constants";
+import { EXCLUDED_CAMPAIGN_TYPES, type EmailCampaignType } from "@/lib/email-classifier";
 
 export const dynamic = "force-dynamic";
+
+const ALLOWED_CAMPAIGN_TYPES: EmailCampaignType[] = [
+  "direct_cold",
+  "white_label",
+  "follow_up",
+  "re_engagement",
+  "warm_up",
+  "client_communication",
+  "internal_communication",
+  "transactional",
+  "unclassified",
+];
 
 export async function GET(req: NextRequest) {
   const auth = await requireAuth();
   if (!auth.ok) return auth.response;
   const { supabase, organisationId } = auth.ctx;
   const type = req.nextUrl.searchParams.get("type");
+  const filter = req.nextUrl.searchParams.get("filter");
 
   let q = supabase
     .from("email_messages")
     .select("*, leads(id, business_name, city, industry)")
     .eq("organisation_id", organisationId)
+    .order("sent_at", { ascending: false, nullsFirst: false })
     .order("created_at", { ascending: false })
-    .limit(200);
-  if (type) q = q.eq("campaign_type", type);
+    .limit(500);
+  if (type && type !== "all") q = q.eq("campaign_type", type);
+  if (filter === "positive") q = q.eq("status", "positive_reply");
+  if (filter === "negative") q = q.eq("status", "negative_reply");
+  if (filter === "bounced") q = q.eq("status", "bounced");
+  if (filter === "replied") q = q.in("status", ["replied", "positive_reply", "negative_reply"]);
 
-  const [msgRes, campRes, suppRes, settingRes] = await Promise.all([
+  const [msgRes, allMetaRes, campRes, suppRes, settingRes] = await Promise.all([
     q,
+    supabase.from("email_messages").select("campaign_type, is_excluded_from_metrics").eq("organisation_id", organisationId),
     supabase.from("campaigns").select("*").eq("organisation_id", organisationId).order("created_at"),
     supabase.from("suppression_list").select("*").eq("organisation_id", organisationId).order("created_at", { ascending: false }),
     supabase.from("settings").select("value").eq("organisation_id", organisationId).eq("key", "email_sending_control").maybeSingle(),
   ]);
 
+  const countsByType: Record<string, number> = {};
+  for (const r of allMetaRes.data ?? []) {
+    const k = String(r.campaign_type || "unclassified");
+    countsByType[k] = (countsByType[k] ?? 0) + 1;
+  }
+
   return NextResponse.json({
     messages: (msgRes.data ?? []).map(m => m.delivery_evidence?.delivery_status === "delayed"
       ? {...m, status:"delayed"} : m.reply_sentiment==="auto_reply"?{...m,status:"automatic"}:m),
+    countsByType,
     campaigns: campRes.data ?? [],
     suppressionList: suppRes.data ?? [],
     sendingControl: settingRes.data?.value ?? {
@@ -49,6 +76,29 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return auth.response;
   const { supabase, organisationId, userId } = auth.ctx;
   const body = await req.json();
+
+  if (body.action === "reclassify_type") {
+    const nextType = body.campaign_type as EmailCampaignType;
+    if (!body.id || !ALLOWED_CAMPAIGN_TYPES.includes(nextType)) {
+      return NextResponse.json({ error: "Valid message ID and campaign_type are required." }, { status: 400 });
+    }
+    const isExcluded = EXCLUDED_CAMPAIGN_TYPES.has(nextType);
+    const { error } = await supabase
+      .from("email_messages")
+      .update({
+        campaign_type: nextType,
+        is_excluded_from_metrics: isExcluded,
+        classification_reason: "Manual classification",
+      })
+      .eq("organisation_id", organisationId)
+      .eq("id", body.id);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    await logAuditEvent(auth.ctx, "email.reclassified", "email_message", body.id, {
+      campaign_type: nextType,
+      is_excluded_from_metrics: isExcluded,
+    });
+    return NextResponse.json({ ok: true });
+  }
 
   if (body.action === "link" || body.action === "classify") {
     const {data: message} = await supabase.from("email_messages").select("id,lead_id,status,direction")

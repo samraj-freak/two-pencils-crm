@@ -36,11 +36,37 @@ export default function SettingsPage() {
     min_interval_minutes: 5,
     intended_sender: BUSINESS_INFO.email as string,
   });
+  const [warmupRules, setWarmupRules] = React.useState({
+    excludedEmails: "",
+    excludedDomains: "",
+    excludedLabels: "warm-up, warmup, lemwarm, instantly, smartlead, mailwarm, warmy",
+    subjectPatterns: "[warm], | warm, warmup",
+  });
 
   React.useEffect(() => {
-    apiFetch<{ organisation: typeof org | null; settings: { email_sending_control?: typeof emailCtrl } }>("/api/settings").then((r) => {
+    apiFetch<{
+      organisation: typeof org | null;
+      settings: {
+        email_sending_control?: typeof emailCtrl;
+        warmup_exclusion_rules?: {
+          excludedEmails?: string[];
+          excludedDomains?: string[];
+          excludedLabels?: string[];
+          subjectPatterns?: string[];
+        };
+      };
+    }>("/api/settings").then((r) => {
       if (r.data?.organisation) setOrg((p) => ({ ...p, ...r.data!.organisation }));
       if (r.data?.settings?.email_sending_control) setEmailCtrl((p) => ({ ...p, ...r.data!.settings.email_sending_control }));
+      const wr = r.data?.settings?.warmup_exclusion_rules;
+      if (wr) {
+        setWarmupRules({
+          excludedEmails: (wr.excludedEmails ?? []).join(", "),
+          excludedDomains: (wr.excludedDomains ?? []).join(", "),
+          excludedLabels: (wr.excludedLabels ?? []).join(", "),
+          subjectPatterns: (wr.subjectPatterns ?? []).join(", "),
+        });
+      }
     });
   }, []);
 
@@ -57,6 +83,25 @@ export default function SettingsPage() {
     });
     if (res.error) { toast.error(res.error); return; }
     toast.success("Outreach safety controls updated.");
+  };
+
+  const saveWarmupRules = async () => {
+    const splitList = (s: string) =>
+      s.split(/[,\n]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+    const res = await apiFetch("/api/settings", {
+      method: "PATCH",
+      body: JSON.stringify({
+        settingKey: "warmup_exclusion_rules",
+        settingValue: {
+          excludedEmails: splitList(warmupRules.excludedEmails),
+          excludedDomains: splitList(warmupRules.excludedDomains),
+          excludedLabels: splitList(warmupRules.excludedLabels),
+          subjectPatterns: splitList(warmupRules.subjectPatterns),
+        },
+      }),
+    });
+    if (res.error) { toast.error(res.error); return; }
+    toast.success("Warm-up exclusion rules saved.");
   };
 
   return (
@@ -108,6 +153,22 @@ export default function SettingsPage() {
             <div><Label>Min spacing (min)</Label><Input type="number" value={emailCtrl.min_interval_minutes} onChange={(e) => setEmailCtrl({ ...emailCtrl, min_interval_minutes: Number(e.target.value) })} /></div>
           </div>
           <Button size="sm" onClick={saveEmailCtrl}><Save className="h-3.5 w-3.5" /> Save Safety Controls</Button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Warm-up Exclusion Rules</CardTitle>
+          <CardDescription>Comma-separated email addresses, domains, Gmail labels, and subject patterns to automatically exclude from outreach metrics.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><Label>Excluded Email Addresses</Label><Input placeholder="warmup1@pool.com, ..." value={warmupRules.excludedEmails} onChange={(e) => setWarmupRules({ ...warmupRules, excludedEmails: e.target.value })} /></div>
+            <div><Label>Excluded Domains</Label><Input placeholder="lemwarm.com, warmbox.ai" value={warmupRules.excludedDomains} onChange={(e) => setWarmupRules({ ...warmupRules, excludedDomains: e.target.value })} /></div>
+            <div><Label>Gmail Labels</Label><Input value={warmupRules.excludedLabels} onChange={(e) => setWarmupRules({ ...warmupRules, excludedLabels: e.target.value })} /></div>
+            <div><Label>Subject Patterns</Label><Input value={warmupRules.subjectPatterns} onChange={(e) => setWarmupRules({ ...warmupRules, subjectPatterns: e.target.value })} /></div>
+          </div>
+          <Button size="sm" onClick={saveWarmupRules}><Save className="h-3.5 w-3.5" /> Save Warm-up Rules</Button>
         </CardContent>
       </Card>
     </div>

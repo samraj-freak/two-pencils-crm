@@ -133,6 +133,7 @@ export interface GmailMessageSummary {
   snippet: string;
   direction: "outbound" | "inbound";
   autoSubmitted:string;
+  labelIds?: string[];
   isBounce: boolean;
   failedRecipient: string | null;
 }
@@ -182,6 +183,7 @@ export async function syncGmailMessages(
       id: string;
       threadId: string;
       internalDate: string;
+      labelIds?: string[];
       snippet?: string;
       payload?: { headers?: Array<{ name: string; value: string }> };
     };
@@ -205,6 +207,7 @@ export async function syncGmailMessages(
       direction: isOutbound ? "outbound" : "inbound",
       isBounce,
       autoSubmitted:getHeader(headers,"Auto-Submitted"),
+      labelIds: msg.labelIds ?? [],
       failedRecipient,
     });
   }
