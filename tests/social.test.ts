@@ -1,6 +1,14 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import {profiles,incoming,intent,discoverySite,parseMeta,instagramStatus} from "../src/lib/social.ts"
+import {profiles,incoming,intent,discoverySite,parseMeta,instagramStatus,replyIssues} from "../src/lib/social.ts"
+
+test("Instagram replies require explicit activation and channel credentials",()=>{
+ const env={META_AUTO_REPLY:"true",META_GRAPH_VERSION:"v27.0\n",INSTAGRAM_ACCOUNT_ID:"12345",INSTAGRAM_ACCESS_TOKEN:"private"}
+ assert.deepEqual(replyIssues(env,true),[])
+ assert.match(replyIssues({...env,INSTAGRAM_ACCESS_TOKEN:" "},true)[0],/INSTAGRAM_ACCESS_TOKEN/)
+ assert.equal(replyIssues({...env,META_AUTO_REPLY:"false"},true).length,1)
+ assert.equal(replyIssues(env,false).length,2)
+})
 
 test("retain exact numeric Instagram IDs and reject a different account",()=>{
  const body=parseMeta('{"object":"instagram","entry":[{"id":17841400000000001,"messaging":[{"recipient":{"id":"17841400000000001"},"sender":{"id":123456},"timestamp":123,"message":{"mid":"m","text":"Hi"}}]}]}')

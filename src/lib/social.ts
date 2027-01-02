@@ -89,6 +89,17 @@ export function incoming(body:{object:string;entry?:Entry[]}, ig?:string, wa?:st
   return result.filter(x=>x.id && /^\d{5,30}$/.test(x.sender) && Number.isFinite(x.time))
 }
 
+export function replyIssues(env:Record<string,string|undefined>,instagram:boolean){
+  const issues:string[]=[]
+  if(env.META_AUTO_REPLY!=="true")issues.push("META_AUTO_REPLY must be exactly true to enable replies")
+  if(!/^v\d+\.0$/.test(env.META_GRAPH_VERSION?.trim()||""))issues.push("META_GRAPH_VERSION must use the format v27.0")
+  const token=instagram?"INSTAGRAM_ACCESS_TOKEN":"WHATSAPP_API_TOKEN"
+  const account=instagram?"INSTAGRAM_ACCOUNT_ID":"WHATSAPP_PHONE_NUMBER_ID"
+  if(!env[token]?.trim())issues.push(token+" is missing")
+  if(!/^\d+$/.test(env[account]?.trim()||""))issues.push(account+" must be a numeric ID")
+  return issues
+}
+
 export function intent(text:string) {
   if (/\b(stop|unsubscribe|opt.out|remove me|do not contact|don't message|cancel|no more)\b/i.test(text)) return "stop"
   if (/^(price|pricing|quote|portfolio|services|rates|design)[.!?]*$/i.test(text.trim())) return "enquiry"

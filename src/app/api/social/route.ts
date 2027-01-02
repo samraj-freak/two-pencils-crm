@@ -1,6 +1,6 @@
 import {manager,config,database,failure} from "@/lib/studio-server"
 import {candidates,type Discovery} from "@/lib/social-discovery"
-import {discoverySite} from "@/lib/social"
+import {discoverySite,replyIssues} from "@/lib/social"
 
 export async function GET(){
   try{
@@ -17,7 +17,8 @@ export async function GET(){
     return Response.json({
       organisationId:org,rows,eligible:data.filter(l=>discoverySite(l)).length,events:inbox.data||[],storage:!inbox.error,
       scheduled:e.SOCIAL_DISCOVERY!=="false",
-      auto:bound && !inbox.error && e.META_AUTO_REPLY==="true" && /^v\d+\.0$/.test(e.META_GRAPH_VERSION||""),
+      instagramIssues:bound?replyIssues(e,true):["Check META_ORGANISATION_ID, META_APP_SECRET and META_VERIFY_TOKEN"],
+      auto:bound && !inbox.error && (!replyIssues(e,true).length || !replyIssues(e,false).length),
       instagram:bound && !!e.INSTAGRAM_ACCESS_TOKEN && !!e.INSTAGRAM_ACCOUNT_ID,
       whatsapp:bound && !!e.WHATSAPP_API_TOKEN && !!e.WHATSAPP_PHONE_NUMBER_ID
     })

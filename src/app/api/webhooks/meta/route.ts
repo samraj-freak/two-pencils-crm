@@ -1,6 +1,6 @@
 import {createHmac} from "node:crypto"
 import {database,matches} from "@/lib/studio-server"
-import {incoming,intent,parseMeta,instagramStatus,type Incoming} from "@/lib/social"
+import {incoming,intent,parseMeta,instagramStatus,replyIssues,type Incoming} from "@/lib/social"
 import {normalisePhone} from "@/lib/domain"
 
 export function GET(req:Request) {
@@ -14,12 +14,12 @@ export function GET(req:Request) {
 async function processMessage(org:string,m:Incoming) {
   const db=database()
   const ig=m.channel==="instagram"
-  const token=ig?process.env.INSTAGRAM_ACCESS_TOKEN:process.env.WHATSAPP_API_TOKEN
-  const account=ig?process.env.INSTAGRAM_ACCOUNT_ID:process.env.WHATSAPP_PHONE_NUMBER_ID
-  const version=process.env.META_GRAPH_VERSION
+  const token=(ig?process.env.INSTAGRAM_ACCESS_TOKEN:process.env.WHATSAPP_API_TOKEN)?.trim()
+  const account=(ig?process.env.INSTAGRAM_ACCOUNT_ID:process.env.WHATSAPP_PHONE_NUMBER_ID)?.trim()
+  const version=process.env.META_GRAPH_VERSION?.trim()
   const kind=intent(m.text)
   const age=Date.now()-m.time
-  const enabled=process.env.META_AUTO_REPLY==="true" && version && /^v\d+\.0$/.test(version) && token && account
+  const issues=replyIssues(process.env,ig)
   const base={organisation_id:org,channel:m.channel,sender:m.sender}
   const {data,error}=await db.from("social_events").insert({
     ...base,provider_id:m.id,received_at:new Date(m.time).toISOString(),message:m.text.slice(0,4096),
@@ -28,7 +28,9 @@ async function processMessage(org:string,m:Incoming) {
   if(error?.code==="23505"){console.info("Meta webhook: duplicate");return}
   if(error) throw error
   console.info("Meta webhook: stored",m.channel)
-  if(!enabled || kind!=="enquiry" || age<0 || age>900000) return
+  if(kind!=="enquiry") return
+  if(issues.length){console.info("Meta reply skipped",m.channel,issues);return}
+  if(age < -30000 || age>900000){console.info("Meta reply skipped: timestamp outside window");return}
   const {data:prior}=await db.from("social_events").select("state").match(base)
     .or("state.eq.stop,and(state.in.(claimed,accepted,failed),received_at.gte."+new Date(Date.now()-86400000).toISOString()+")")
     .limit(1).throwOnError()
@@ -45,7 +47,7 @@ async function processMessage(org:string,m:Incoming) {
     }
   }
   const {error:claim}=await update("claimed")
-  if(claim?.code==="23505") return
+  if(claim?.code==="23505"){await update("blocked").throwOnError();return}
   if(claim) throw claim
   const text="Thanks for contacting Two Pencils Design Studio! What are you looking to create, and when do you need it? See our work at https://www.twopencils.design/ or email contact@twopencils.design to reach our team. Reply STOP to opt out."
   const payload=ig?{recipient:{id:m.sender},message:{text}}:
@@ -57,11 +59,11 @@ async function processMessage(org:string,m:Incoming) {
       method:"POST",redirect:"error",signal:AbortSignal.timeout(6000),
       headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(payload)
     })
+    const result=await res.json()
     if(res.ok){
-      const result=await res.json()
       id=ig?result.message_id:result.messages?.[0]?.id
-    }
-  }catch{ /* Never retry an uncertain delivery automatically. */ }
+    }else console.warn("Meta reply failed",m.channel,res.status,Number(result?.error?.code),Number(result?.error?.error_subcode))
+  }catch{console.warn("Meta reply delivery uncertain",m.channel)}
   await update(id?"accepted":"failed",id).throwOnError()
 }
 
