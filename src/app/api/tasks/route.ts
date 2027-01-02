@@ -21,14 +21,28 @@ export async function GET() {
   if (!auth.ok) return auth.response;
   const { supabase, organisationId } = auth.ctx;
 
-  const { data, error } = await supabase
-    .from("tasks")
-    .select("*, projects(id, name)")
-    .eq("organisation_id", organisationId)
-    .order("created_at", { ascending: false });
+  const [tasksRes, membersRes] = await Promise.all([
+    supabase
+      .from("tasks")
+      .select("*, projects(id, name)")
+      .eq("organisation_id", organisationId)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("profiles")
+      .select("id, full_name, email")
+      .eq("organisation_id", organisationId)
+      .eq("is_active", true)
+      .order("full_name"),
+  ]);
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ tasks: data ?? [] });
+  if (tasksRes.error) return NextResponse.json({ error: tasksRes.error.message }, { status: 500 });
+  const members = membersRes.data ?? [];
+  const memberMap = new Map(members.map((m) => [m.id, m]));
+  const tasks = (tasksRes.data ?? []).map((t) => ({
+    ...t,
+    assignee: t.assigned_to ? memberMap.get(t.assigned_to) ?? null : null,
+  }));
+  return NextResponse.json({ tasks, members });
 }
 
 export async function POST(req: NextRequest) {

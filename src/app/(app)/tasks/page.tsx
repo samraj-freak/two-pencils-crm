@@ -12,11 +12,19 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, NativeSelect } from "@/components/ui/input";
 
+interface TeamMember {
+  id: string;
+  full_name: string | null;
+  email: string;
+}
+
 interface TaskRow {
   id: string;
   title: string;
   priority: string;
   status: string;
+  assigned_to: string | null;
+  assignee?: TeamMember | null;
   due_date: string | null;
   projects?: { name: string } | null;
 }
@@ -33,31 +41,43 @@ const STATUS_MAP = Object.fromEntries(TASK_STATUSES.map((s) => [s.key, s]));
 
 export default function TasksPage() {
   const [tasks, setTasks] = React.useState<TaskRow[]>([]);
+  const [members, setMembers] = React.useState<TeamMember[]>([]);
   const [statusFilter, setStatusFilter] = React.useState<string>("all");
   const [open, setOpen] = React.useState(false);
-  const [form, setForm] = React.useState({ title: "", priority: "medium", status: "todo", due_date: "" });
+  const [form, setForm] = React.useState({ title: "", priority: "medium", status: "todo", assigned_to: "", due_date: "" });
 
   const load = React.useCallback(async () => {
-    const res = await apiFetch<{ tasks: TaskRow[] }>("/api/tasks");
+    const res = await apiFetch<{ tasks: TaskRow[]; members: TeamMember[] }>("/api/tasks");
     setTasks(res.data?.tasks ?? []);
+    setMembers(res.data?.members ?? []);
   }, []);
   React.useEffect(() => { load(); }, [load]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await apiFetch("/api/tasks", { method: "POST", body: JSON.stringify(form) });
+    const res = await apiFetch("/api/tasks", {
+      method: "POST",
+      body: JSON.stringify({
+        ...form,
+        assigned_to: form.assigned_to || undefined,
+      }),
+    });
     if (res.error) { toast.error(res.error); return; }
     toast.success("Task added.");
     setOpen(false);
-    setForm({ title: "", priority: "medium", status: "todo", due_date: "" });
+    setForm({ title: "", priority: "medium", status: "todo", assigned_to: "", due_date: "" });
+    load();
+  };
+
+  const updateTask = async (id: string, patch: Record<string, unknown>, msg?: string) => {
+    const res = await apiFetch("/api/tasks", { method: "PATCH", body: JSON.stringify({ id, ...patch }) });
+    if (res.error) { toast.error(res.error); return; }
+    if (msg) toast.success(msg);
     load();
   };
 
   const updateStatus = async (id: string, status: string) => {
-    const res = await apiFetch("/api/tasks", { method: "PATCH", body: JSON.stringify({ id, status }) });
-    if (res.error) { toast.error(res.error); return; }
-    toast.success(`Moved to ${STATUS_MAP[status]?.label || status}.`);
-    load();
+    await updateTask(id, { status }, `Moved to ${STATUS_MAP[status]?.label || status}.`);
   };
 
   const toggleDone = async (t: TaskRow) => {
@@ -80,19 +100,33 @@ export default function TasksPage() {
             <div>
               <div className={`font-medium ${t.status === "done" ? "line-through text-[var(--muted-foreground)]" : ""}`}>{t.title}</div>
               <div className="text-[10px] text-[var(--muted-foreground)]">
-                {t.projects?.name || "General"} · Due: {formatDateIN(t.due_date)}
+                {t.projects?.name || "General"} · Assigned: {t.assignee?.full_name || t.assignee?.email || "Unassigned"} · Due: {formatDateIN(t.due_date)}
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2 self-end sm:self-auto">
+          <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto">
             <Badge variant={meta.badgeVariant}>{meta.label}</Badge>
             <Badge variant={t.priority === "urgent" ? "danger" : t.priority === "high" ? "warning" : "secondary"}>
               {t.priority}
             </Badge>
             <NativeSelect
+              value={t.assigned_to || ""}
+              onChange={(e) => updateTask(t.id, { assigned_to: e.target.value || null }, "Assignee updated.")}
+              className="h-7 text-xs w-36"
+              aria-label="Assigned to"
+            >
+              <option value="">Unassigned</option>
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.full_name || m.email}
+                </option>
+              ))}
+            </NativeSelect>
+            <NativeSelect
               value={t.status}
               onChange={(e) => updateStatus(t.id, e.target.value)}
               className="h-7 text-xs w-36"
+              aria-label="Task status"
             >
               {TASK_STATUSES.map((s) => (
                 <option key={s.key} value={s.key}>
@@ -179,7 +213,7 @@ export default function TasksPage() {
               <Label>Title *</Label>
               <Input required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
             </div>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label>Status</Label>
                 <NativeSelect value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
@@ -197,6 +231,17 @@ export default function TasksPage() {
                   <option value="medium">Medium</option>
                   <option value="high">High</option>
                   <option value="urgent">Urgent</option>
+                </NativeSelect>
+              </div>
+              <div>
+                <Label>Assigned To</Label>
+                <NativeSelect value={form.assigned_to} onChange={(e) => setForm({ ...form, assigned_to: e.target.value })}>
+                  <option value="">Assign to me (Default)</option>
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.full_name || m.email}
+                    </option>
+                  ))}
                 </NativeSelect>
               </div>
               <div>
