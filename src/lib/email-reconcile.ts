@@ -38,8 +38,20 @@ export async function loadGoogleSheetOutreachMap(
   organisationId: string
 ): Promise<Map<string, "direct_cold" | "white_label">> {
   const map = new Map<string, "direct_cold" | "white_label">();
-  const sheetId = process.env.GOOGLE_SHEETS_SPREADSHEET_ID;
-  const range = process.env.GOOGLE_SHEETS_RANGE || "Leads!A1:Z1000";
+  let sheetId = process.env.GOOGLE_SHEETS_SPREADSHEET_ID || "";
+  let range = process.env.GOOGLE_SHEETS_RANGE || "A1:Z1000";
+
+  if (!sheetId) {
+    const { data: cfg } = await supabase
+      .from("settings")
+      .select("value")
+      .eq("organisation_id", organisationId)
+      .eq("key", "outreach_sheet_config")
+      .maybeSingle();
+    const val = cfg?.value as { spreadsheet_id?: string; range?: string } | null;
+    if (val?.spreadsheet_id) sheetId = val.spreadsheet_id;
+    if (val?.range) range = val.range;
+  }
   if (!sheetId) return map;
 
   try {
