@@ -48,6 +48,10 @@ function LeadsContent() {
   const [form, setForm] = React.useState(EMPTY_FORM);
   const [saving, setSaving] = React.useState(false);
   const [scoringRules, setScoringRules] = React.useState<Record<string, number> | undefined>(undefined);
+  const [page, setPage] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(100);
+  const [totalCount, setTotalCount] = React.useState(0);
+  const [totalPages, setTotalPages] = React.useState(1);
 
   React.useEffect(() => {
     const paramQ = searchParams.get("q");
@@ -80,11 +84,25 @@ function LeadsContent() {
     if (sortBy) sp.set("sort", sortBy);
     if (sortDir) sp.set("dir", sortDir);
     if (archived) sp.set("archived", "true");
-    const res = await apiFetch<{ leads: Lead[] }>(`/api/leads?${sp.toString()}`);
-    if (res.data) setLeads(res.data.leads);
-    else setLeads([]);
+    sp.set("page", String(page));
+    sp.set("pageSize", String(pageSize));
+    const res = await apiFetch<{
+      leads: Lead[];
+      totalCount?: number;
+      page?: number;
+      totalPages?: number;
+    }>(`/api/leads?${sp.toString()}`);
+    if (res.data) {
+      setLeads(res.data.leads);
+      setTotalCount(res.data.totalCount ?? res.data.leads.length);
+      setTotalPages(res.data.totalPages ?? 1);
+    } else {
+      setLeads([]);
+      setTotalCount(0);
+      setTotalPages(1);
+    }
     setLoading(false);
-  }, [q, statusFilter, cityFilter, tierFilter, sortBy, sortDir, archived]);
+  }, [q, statusFilter, cityFilter, tierFilter, sortBy, sortDir, archived, page, pageSize]);
 
   React.useEffect(() => {
     load();
@@ -364,6 +382,30 @@ function LeadsContent() {
             </table>
           )}
         </div>
+        {totalCount > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] px-4 py-2.5 text-xs text-[var(--muted-foreground)]">
+            <div>
+              Showing page <strong>{page}</strong> of <strong>{totalPages}</strong> ({totalCount} total leads)
+            </div>
+            <div className="flex items-center gap-2">
+              <NativeSelect
+                value={String(pageSize)}
+                onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
+                className="h-7 text-xs w-24"
+              >
+                <option value="50">50 / page</option>
+                <option value="100">100 / page</option>
+                <option value="250">250 / page</option>
+              </NativeSelect>
+              <Button size="sm" variant="outline" className="h-7 text-xs" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+                Previous
+              </Button>
+              <Button size="sm" variant="outline" className="h-7 text-xs" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* Add Lead Modal */}

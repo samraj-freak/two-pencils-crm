@@ -49,6 +49,21 @@ import { Input, NativeSelect } from "@/components/ui/input";
 interface DashboardPayload {
   range: string;
   kpis: Record<string, number | null>;
+  dailyDecision?: {
+    todaySales: { newLeads: number; emailsSent: number; humanReplies: number; followUpsDue: number; meetingsBooked: number };
+    businessPerformance: { monthlyRevenue: number; expectedRevenue: number; monthlyExpenses: number; netProfit: number; conversionRate: number | null };
+    attentionRequired: { overduePayments: number; pendingQuotations: number; delayedProjects: number; clientApprovals: number; failedAutomations: number };
+  };
+  comparisons?: {
+    leads: { current: number; previous: number };
+    emails: { current: number; previous: number };
+    revenue: { current: number; previous: number };
+  };
+  revenueTarget?: { target: number; collected: number; achievementPct: number };
+  pipelineValueByStage?: Array<{ stage: string; label: string; count: number; value: number }>;
+  teamWorkload?: Array<{ id: string; name: string; openTasks: number; overdueTasks: number; activeProjects: number }>;
+  integrationHealth?: Array<{ provider: string; label: string; status: string; lastSync: string | null; error: string | null }>;
+  dataWarnings?: { leadsMissingContact: number; leadsMissingValue: number; leadsMissingCity: number; projectsMissingDeadline: number };
   charts: {
     dailyLeads: Array<{ date: string; count: number }>;
     emailPerformance: Array<{ date: string; sent: number; replied: number; bounced: number }>;
@@ -185,11 +200,135 @@ export default function DashboardPage() {
           {Array.from({ length: 16 }).map((_, i) => <Skeleton key={i} className="h-24 rounded-xl" />)}
         </div>
       ) : (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {kpiCards.map((c) => (
-            <StatCard key={c.label} label={c.label} value={c.value} subtext={c.subtext} icon={c.icon} href={c.href} accent={c.accent} />
-          ))}
-        </div>
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            {kpiCards.map((c) => (
+              <StatCard key={c.label} label={c.label} value={c.value} subtext={c.subtext} icon={c.icon} href={c.href} accent={c.accent} />
+            ))}
+          </div>
+
+          {/* 3-Column Daily Decision Grid */}
+          {data.dailyDecision && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm">Today&apos;s Sales</CardTitle>
+                  <CardDescription>Daily prospecting &amp; outreach activity</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-2 text-xs">
+                  <Link href="/leads" className="flex justify-between py-1 hover:text-[#FF5C35]"><span>New leads</span><span className="font-semibold">{data.dailyDecision.todaySales.newLeads}</span></Link>
+                  <Link href="/cold-emails" className="flex justify-between py-1 hover:text-[#FF5C35]"><span>Emails sent</span><span className="font-semibold">{data.dailyDecision.todaySales.emailsSent}</span></Link>
+                  <Link href="/cold-emails?filter=positive" className="flex justify-between py-1 hover:text-[#FF5C35]"><span>Human replies</span><span className="font-semibold">{data.dailyDecision.todaySales.humanReplies}</span></Link>
+                  <Link href="/follow-ups" className="flex justify-between py-1 hover:text-[#FF5C35]"><span>Follow-ups due</span><span className="font-semibold">{data.dailyDecision.todaySales.followUpsDue}</span></Link>
+                  <Link href="/meetings" className="flex justify-between py-1 hover:text-[#FF5C35]"><span>Meetings booked</span><span className="font-semibold">{data.dailyDecision.todaySales.meetingsBooked}</span></Link>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm">Business Performance</CardTitle>
+                  <CardDescription>Revenue, expenses &amp; conversion</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-2 text-xs">
+                  <Link href="/finance/revenue" className="flex justify-between py-1 hover:text-[#FF5C35]"><span>Monthly revenue</span><span className="font-semibold">{formatINR(data.dailyDecision.businessPerformance.monthlyRevenue)}</span></Link>
+                  <Link href="/pipeline" className="flex justify-between py-1 hover:text-[#FF5C35]"><span>Expected revenue</span><span className="font-semibold">{formatINR(data.dailyDecision.businessPerformance.expectedRevenue)}</span></Link>
+                  <Link href="/finance/expenses" className="flex justify-between py-1 hover:text-[#FF5C35]"><span>Monthly expenses</span><span className="font-semibold">{formatINR(data.dailyDecision.businessPerformance.monthlyExpenses)}</span></Link>
+                  <Link href="/finance/profit" className="flex justify-between py-1 hover:text-[#FF5C35]"><span>Net profit</span><span className="font-semibold">{formatINR(data.dailyDecision.businessPerformance.netProfit)}</span></Link>
+                  <Link href="/analytics" className="flex justify-between py-1 hover:text-[#FF5C35]"><span>Conversion rate</span><span className="font-semibold">{formatPercent(data.dailyDecision.businessPerformance.conversionRate)}</span></Link>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm">Attention Required</CardTitle>
+                  <CardDescription>Items needing immediate action</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-2 text-xs">
+                  <Link href="/finance/pending" className="flex justify-between py-1 hover:text-[#FF5C35]"><span>Overdue payments</span><Badge variant={data.dailyDecision.attentionRequired.overduePayments > 0 ? "danger" : "secondary"}>{data.dailyDecision.attentionRequired.overduePayments}</Badge></Link>
+                  <Link href="/quotations" className="flex justify-between py-1 hover:text-[#FF5C35]"><span>Pending quotations</span><Badge variant="secondary">{data.dailyDecision.attentionRequired.pendingQuotations}</Badge></Link>
+                  <Link href="/projects" className="flex justify-between py-1 hover:text-[#FF5C35]"><span>Delayed projects</span><Badge variant={data.dailyDecision.attentionRequired.delayedProjects > 0 ? "danger" : "secondary"}>{data.dailyDecision.attentionRequired.delayedProjects}</Badge></Link>
+                  <Link href="/studio" className="flex justify-between py-1 hover:text-[#FF5C35]"><span>Client approvals</span><Badge variant="secondary">{data.dailyDecision.attentionRequired.clientApprovals}</Badge></Link>
+                  <Link href="/automation" className="flex justify-between py-1 hover:text-[#FF5C35]"><span>Failed automations</span><Badge variant={data.dailyDecision.attentionRequired.failedAutomations > 0 ? "danger" : "secondary"}>{data.dailyDecision.attentionRequired.failedAutomations}</Badge></Link>
+                </CardContent>
+              </Card>
+            </div>
+          )}
+
+          {/* Revenue Target, Period Comparison & Health */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            {data.revenueTarget && (
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm">Monthly Revenue Target</CardTitle>
+                  <CardDescription>
+                    {formatINR(data.revenueTarget.collected)} / {formatINR(data.revenueTarget.target)} ({data.revenueTarget.achievementPct}%)
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3 text-xs">
+                  <div className="h-2.5 w-full rounded-full bg-[var(--muted)] overflow-hidden">
+                    <div
+                      className="h-full bg-[#FF5C35] transition-all"
+                      style={{ width: `${Math.min(100, data.revenueTarget.achievementPct)}%` }}
+                    />
+                  </div>
+                  {data.comparisons && (
+                    <div className="grid grid-cols-3 gap-2 pt-1 text-[11px] text-[var(--muted-foreground)]">
+                      <div>Leads: <strong>{data.comparisons.leads.current}</strong> vs {data.comparisons.leads.previous}</div>
+                      <div>Emails: <strong>{data.comparisons.emails.current}</strong> vs {data.comparisons.emails.previous}</div>
+                      <div>Rev: <strong>{formatINR(data.comparisons.revenue.current)}</strong></div>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
+            {data.teamWorkload && (
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm">Weekly Team Workload</CardTitle>
+                  <CardDescription>Open tasks &amp; active projects per member</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-1.5 text-xs">
+                  {data.teamWorkload.length === 0 ? (
+                    <p className="text-[var(--muted-foreground)]">No active team members.</p>
+                  ) : (
+                    data.teamWorkload.slice(0, 5).map((m) => (
+                      <div key={m.id} className="flex items-center justify-between py-0.5">
+                        <span className="truncate font-medium">{m.name}</span>
+                        <span className="text-[11px] text-[var(--muted-foreground)]">
+                          {m.openTasks} task(s){m.overdueTasks > 0 ? ` (${m.overdueTasks} overdue)` : ""} · {m.activeProjects} proj
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm">Integration Health &amp; Data Quality</CardTitle>
+                <CardDescription>Connected systems &amp; completeness warnings</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-2 text-xs">
+                <div className="flex flex-wrap gap-1.5">
+                  {(data.integrationHealth ?? []).map((ih) => (
+                    <Badge key={ih.provider} variant={ih.status === "connected" ? "success" : ih.status === "error" ? "danger" : "secondary"}>
+                      {ih.label}: {ih.status}
+                    </Badge>
+                  ))}
+                </div>
+                {data.dataWarnings && (
+                  <div className="text-[11px] text-[var(--muted-foreground)] pt-1 space-y-0.5">
+                    <div>• Leads missing contact: <strong>{data.dataWarnings.leadsMissingContact}</strong></div>
+                    <div>• Leads missing deal value: <strong>{data.dataWarnings.leadsMissingValue}</strong></div>
+                    <div>• Projects missing deadline: <strong>{data.dataWarnings.projectsMissingDeadline}</strong></div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </>
       )}
 
       {/* Today's Priorities Widget */}

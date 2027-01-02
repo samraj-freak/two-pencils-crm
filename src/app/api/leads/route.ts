@@ -65,10 +65,13 @@ export async function GET(req: NextRequest) {
   const archived = sp.get("archived") === "true";
   const sortBy = sp.get("sort") || "created_at";
   const sortDir = sp.get("dir") === "asc";
+  const page = Math.max(1, Number(sp.get("page") || 1) || 1);
+  const pageSize = Math.min(500, Math.max(10, Number(sp.get("pageSize") || 100) || 100));
+  const offset = (page - 1) * pageSize;
 
   let query = supabase
     .from("leads")
-    .select("*")
+    .select("*", { count: "exact" })
     .eq("organisation_id", organisationId);
 
   query = archived ? query.not("deleted_at", "is", null) : query.is("deleted_at", null);
@@ -93,13 +96,20 @@ export async function GET(req: NextRequest) {
 
   const allowedSorts = ["created_at", "business_name", "lead_score", "estimated_value", "next_follow_up_at", "updated_at"];
   const safeSort = allowedSorts.includes(sortBy) ? sortBy : "created_at";
-  query = query.order(safeSort, { ascending: sortDir }).limit(500);
+  query = query.order(safeSort, { ascending: sortDir }).range(offset, offset + pageSize - 1);
 
-  const { data, error } = await query;
+  const { data, error, count } = await query;
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
-  return NextResponse.json({ leads: data ?? [] });
+  const totalCount = count ?? (data?.length ?? 0);
+  return NextResponse.json({
+    leads: data ?? [],
+    totalCount,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(totalCount / pageSize)),
+  });
 }
 
 export async function POST(req: NextRequest) {

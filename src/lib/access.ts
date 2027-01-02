@@ -9,8 +9,8 @@ export const MODULE_DEFINITIONS: ModuleDefinition[] = [
   {
     key: "dashboard",
     label: "Dashboard & Jarvis AI",
-    description: "Main command dashboard, Jarvis AI, notifications",
-    prefixes: ["/dashboard", "/jarvis", "/notifications"],
+    description: "Main command dashboard, My Day, Jarvis AI, notifications",
+    prefixes: ["/dashboard", "/my-day", "/jarvis", "/notifications"],
   },
   {
     key: "leads",
