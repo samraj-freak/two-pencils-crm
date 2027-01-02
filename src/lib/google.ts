@@ -160,6 +160,7 @@ export async function syncGmailMessages(
   maxResults = 30,
   pageToken = "",
   includeAuto = false,
+  known?: (ids:string[])=>Promise<Set<string>>,
 ) {
   const q = encodeURIComponent(`newer_than:14d -in:drafts -in:chats`);
   const listRes = await fetch(
@@ -170,15 +171,26 @@ export async function syncGmailMessages(
     throw new Error(`Gmail list messages failed (${listRes.status}).`);
   }
   const listData = (await listRes.json()) as { nextPageToken?: string; messages?: Array<{ id: string; threadId: string }> };
-  const items = listData.messages ?? [];
+  const listed = listData.messages ?? [];
+  const seen = known && listed.length ? await known(listed.map(m=>m.id)) : new Set<string>();
+  const items = listed.filter(m=>!seen.has(m.id));
   const results: GmailMessageSummary[] = [];
 
   async function fetchMessage(item: {id: string}) {
-    const msgRes = await fetch(
+    const request = () => fetch(
       `https://gmail.googleapis.com/gmail/v1/users/me/messages/${item.id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=X-Failed-Recipients&metadataHeaders=Auto-Submitted`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
-    if (!msgRes.ok) throw new Error("Gmail metadata request failed (" + msgRes.status + ").");
+    let msgRes=await request();
+    for(let retry=0;!msgRes.ok;retry++){
+      if(msgRes.status===404)return;
+      const body=await msgRes.json().catch(()=>null);
+      const reason=String(body?.error?.errors?.[0]?.reason || "unknown").replace(/[^a-zA-Z0-9_]/g,"").slice(0,50);
+      if(retry>=2 || !(msgRes.status===429 || msgRes.status>=500 || /rateLimit|quota|backendError/i.test(reason)))
+        throw new Error("Gmail metadata request failed ("+msgRes.status+", "+reason+").");
+      await new Promise(resolve=>setTimeout(resolve,1500*2**retry));
+      msgRes=await request();
+    }
     const msg = (await msgRes.json()) as {
       id: string;
       threadId: string;
@@ -215,7 +227,7 @@ export async function syncGmailMessages(
   for (let i = 0; i < items.length; i += 5) {
     await Promise.all(items.slice(i, i + 5).map(fetchMessage));
   }
-  return { messages: results.sort((a, b) => a.date.localeCompare(b.date)), nextPageToken: listData.nextPageToken, scanned: items.length };
+  return { messages: results.sort((a, b) => a.date.localeCompare(b.date)), nextPageToken: listData.nextPageToken, scanned: listed.length };
 }
 
 export async function readGoogleSheetRows(

@@ -64,6 +64,11 @@ export async function syncPage(
       40,
       cursor,
       true,
+      userId===null ? async ids=>{
+        const {data}=await supabase.from("email_messages").select("gmail_message_id")
+          .eq("organisation_id",organisationId).in("gmail_message_id",ids).throwOnError();
+        return new Set(data.map(row=>String(row.gmail_message_id)));
+      } : undefined,
     );
     const mailbox = (msg: (typeof messages)[number]) =>
       msg.isBounce

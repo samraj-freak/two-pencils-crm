@@ -31,6 +31,7 @@ async function scheduled(token: string) {
     audience: "https://two-pencils-crm.vercel.app",
     algorithms: ["RS256"],
     maxTokenAge: "6m",
+    clockTolerance: 10,
   });
   if (
     payload.repository_id !== "1518388584" ||
