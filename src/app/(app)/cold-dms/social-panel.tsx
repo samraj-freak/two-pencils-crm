@@ -6,7 +6,7 @@ import {toast} from "sonner"
 import type {Discovery} from "@/lib/social-discovery"
 
 type Panel={
-  organisationId:string;eligible:number;rows:(Discovery & {id:string;name:string})[]
+  loginReady:boolean;organisationId:string;eligible:number;rows:(Discovery & {id:string;name:string})[]
   instagram:boolean;whatsapp:boolean;scheduled:boolean;auto:boolean;storage:boolean;instagramIssues:string[]
   events:{channel:string;sender:string;message:string;state:string;received_at:string}[]
 }
@@ -26,7 +26,21 @@ export default function SocialPanel(){
     if(res.error && !res.unauthorized) toast.error(res.error)
     setData(res.data)
   }
-  useEffect(()=>{void refresh()},[])
+  useEffect(()=>{
+    void refresh()
+    const status=new URLSearchParams(window.location.search).get("instagram")
+    const messages:Record<string,string>={
+      connected:"Instagram connected. Account verified and message subscription enabled.",
+      configuration:"Check Production META_APP_ID, META_LOGIN_CONFIG_ID, organisation and encryption settings.",
+      expired:"Login expired. Start again from Connect Instagram.",
+      cancelled:"Instagram login cancelled.",
+      account:"Check the assigned Instagram account and instagram_basic permission.",
+      exchange:"Code exchange failed. Check the Meta App ID, secret and exact redirect URL.",
+      subscription:"Could not subscribe to messages. Check instagram_manage_messages.",
+      failed:"Connection failed. Check the Meta app, server configuration and logs."
+    }
+    if(status && Object.hasOwn(messages,status))showVerification(messages[status])
+  },[])
   async function run(id?:string,handle?:string){
     setBusy(true)
     const res=await apiFetch<{count:number}>(id?"/api/social":"/api/studio/jobs?job=discovery",
@@ -63,6 +77,9 @@ export default function SocialPanel(){
     <p className="text-xs">Instagram {data.instagram?"configured":"setup required"} · WhatsApp {data.whatsapp?"configured":"setup required"} · Keyword replies {data.auto?"enabled for configured channels":"off"}</p>
     <details><summary>Meta setup</summary><p>Organisation ID · {data.organisationId}</p><p>Callback · https://two-pencils-crm.vercel.app/api/webhooks/meta</p></details>
     {data.instagramIssues.map(issue=><p key={issue} className="text-sm text-amber-700 dark:text-amber-400">Instagram replies · {issue}</p>)}
+    <p className="break-all text-xs">Unified Login redirect URL · https://two-pencils-crm.vercel.app/api/integrations/instagram/callback</p>
+    {!data.loginReady&&<p>Set META_APP_ID and META_LOGIN_CONFIG_ID in Vercel to enable Unified Login.</p>}
+    <form method="post" action="/api/integrations/instagram"><Button size="sm" type="submit" disabled={!data.loginReady||busy}>Connect Instagram</Button></form>
     <Button size="sm" variant="outline" disabled={busy} onClick={verify}>Verify Instagram token</Button>
     <p role="status">{verification}</p>
     {!data.storage && <p>Inbox storage unavailable. Check migration 0012.</p>}

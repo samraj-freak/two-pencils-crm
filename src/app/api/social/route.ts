@@ -1,38 +1,32 @@
+import {instagramToken,assigned} from "@/lib/instagram"
 import {manager,config,database,failure} from "@/lib/studio-server"
 import {candidates,type Discovery} from "@/lib/social-discovery"
-import {discoverySite,replyIssues,parseMeta} from "@/lib/social"
+import {discoverySite,replyIssues} from "@/lib/social"
 
 export async function GET(req:Request){
   try{
     const org=await manager()
+    const instagram=await instagramToken(org)
     if(new URL(req.url).searchParams.get("verify")==="instagram"){
-      const token=process.env.INSTAGRAM_ACCESS_TOKEN?.trim()
+      const token=instagram
       const account=process.env.INSTAGRAM_ACCOUNT_ID?.trim()
       const version=process.env.META_GRAPH_VERSION?.trim()
       if(process.env.META_ORGANISATION_ID!==org || !account || !token || !version || !/^v\d+\.0$/.test(version))
         throw Error("Check the Instagram account, token, organisation and Graph version in Production.")
-      const res=await fetch("https://graph.instagram.com/"+version+"/me?fields=user_id,username",{
-        headers:{Authorization:"Bearer "+token},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(8000)
-      })
-      const body=parseMeta(await res.text())
-      if(!res.ok){
-        if(Number(body.error?.code)===190)throw Error("Meta rejected this token (190). Replace INSTAGRAM_ACCESS_TOKEN with a fresh Instagram Login token and redeploy.")
-        throw Error("Instagram profile check failed (HTTP "+res.status+"). Check the account and basic profile permission.")
-      }
-      if(String(body.user_id)!==account)throw Error("Could not match the token to INSTAGRAM_ACCOUNT_ID. Verify both belong to the same professional account.")
-      return Response.json({message:"Profile verified for @"+body.username+". Sending permission still requires a DM test."},{headers:{"Cache-Control":"no-store"}})
+      const username=await assigned(token,account)
+      return Response.json({message:"Unified Login verified for @"+username+". Sending permission still requires a DM test."},{headers:{"Cache-Control":"no-store"}})
     }
     const db=database()
     const cache:Record<string,Discovery>=(await config(org,"socialDiscovery"))?.value || {}
     const data=await candidates(org)
     const rows=data.filter(l=>cache[l.id]?.website===discoverySite(l))
       .map(l=>({id:l.id,name:l.business_name,...cache[l.id]}))
-    const e=process.env
+    const e:Record<string,string|undefined>={...process.env,INSTAGRAM_ACCESS_TOKEN:instagram}
     const bound=e.META_ORGANISATION_ID===org && !!e.META_APP_SECRET && !!e.META_VERIFY_TOKEN
     const inbox=await db.from("social_events").select("channel,sender,message,state,received_at")
       .eq("organisation_id",org).order("received_at",{ascending:false}).limit(30)
     return Response.json({
-      organisationId:org,rows,eligible:data.filter(l=>discoverySite(l)).length,events:inbox.data||[],storage:!inbox.error,
+      loginReady:!!e.META_APP_ID && !!e.META_LOGIN_CONFIG_ID,organisationId:org,rows,eligible:data.filter(l=>discoverySite(l)).length,events:inbox.data||[],storage:!inbox.error,
       scheduled:e.SOCIAL_DISCOVERY!=="false",
       instagramIssues:bound?replyIssues(e,true):["Check META_ORGANISATION_ID, META_APP_SECRET and META_VERIFY_TOKEN"],
       auto:bound && !inbox.error && (!replyIssues(e,true).length || !replyIssues(e,false).length),

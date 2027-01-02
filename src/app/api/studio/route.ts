@@ -81,7 +81,7 @@ export async function GET() {
         .from("settings")
         .select("key,value,updated_at")
         .eq("organisation_id", org)
-        .like("key", "studio.%"),
+        .like("key", "studio.%").not("key","like","studio.private.%"),
       db
         .from("invoices")
         .select(

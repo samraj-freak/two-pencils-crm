@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/*.test.ts && node tests/portal.cjs"
+    "test": "node --experimental-strip-types --test tests/*.test.ts && node tests/portal.cjs && node tests/instagram.cjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

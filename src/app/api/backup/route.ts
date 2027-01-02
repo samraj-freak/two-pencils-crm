@@ -30,6 +30,7 @@ export async function GET() {
     const q = isChild
       ? supabase.from(t).select("*").limit(10000)
       : supabase.from(t).select("*").eq(t === "organisations" ? "id" : "organisation_id", organisationId).limit(10000);
+    if(t==="settings")q.not("key","like","studio.private.%")
     const { data } = await q;
     dataBag[t] = data ?? [];
   }

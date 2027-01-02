@@ -1,3 +1,4 @@
+import {instagramToken} from "@/lib/instagram"
 import {createHmac} from "node:crypto"
 import {database,matches} from "@/lib/studio-server"
 import {incoming,intent,parseMeta,instagramStatus,replyIssues,type Incoming} from "@/lib/social"
@@ -14,12 +15,10 @@ export function GET(req:Request) {
 async function processMessage(org:string,m:Incoming) {
   const db=database()
   const ig=m.channel==="instagram"
-  const token=(ig?process.env.INSTAGRAM_ACCESS_TOKEN:process.env.WHATSAPP_API_TOKEN)?.trim()
   const account=(ig?process.env.INSTAGRAM_ACCOUNT_ID:process.env.WHATSAPP_PHONE_NUMBER_ID)?.trim()
   const version=process.env.META_GRAPH_VERSION?.trim()
   const kind=intent(m.text)
   const age=Date.now()-m.time
-  const issues=replyIssues(process.env,ig)
   const base={organisation_id:org,channel:m.channel,sender:m.sender}
   const {data,error}=await db.from("social_events").insert({
     ...base,provider_id:m.id,received_at:new Date(m.time).toISOString(),message:m.text.slice(0,4096),
@@ -29,6 +28,8 @@ async function processMessage(org:string,m:Incoming) {
   if(error) throw error
   console.info("Meta webhook: stored",m.channel)
   if(kind!=="enquiry") return
+  const token=ig?await instagramToken(org):process.env.WHATSAPP_API_TOKEN?.trim()
+  const issues=replyIssues({...process.env,INSTAGRAM_ACCESS_TOKEN:ig?token:undefined},ig)
   if(issues.length){console.info("Meta reply skipped",m.channel,issues);return}
   if(age < -30000 || age>900000){console.info("Meta reply skipped: timestamp outside window");return}
   const {data:prior}=await db.from("social_events").select("state").match(base)
@@ -52,7 +53,7 @@ async function processMessage(org:string,m:Incoming) {
   const text="Thanks for contacting Two Pencils Design Studio! What are you looking to create, and when do you need it? See our work at https://www.twopencils.design/ or email contact@twopencils.design to reach our team. Reply STOP to opt out."
   const payload=ig?{recipient:{id:m.sender},message:{text}}:
     {messaging_product:"whatsapp",to:m.sender,type:"text",text:{body:text}}
-  const host=ig?"graph.instagram.com":"graph.facebook.com"
+  const host="graph.facebook.com"
   let id:string|undefined
   try{
     const res=await fetch("https://"+host+"/"+version+"/"+account+"/messages",{
