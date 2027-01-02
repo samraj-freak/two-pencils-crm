@@ -48,7 +48,7 @@ type Entry = {
 export function parseMeta(raw:string) {
   // Preserve long unquoted IDs before JavaScript rounds them to a Number.
   return JSON.parse(raw,(key:string,value:unknown,context?:{source?:string})=>{
-    if((key==="id" || key==="mid") && typeof value==="number")
+    if((key==="id" || key==="mid" || key==="user_id") && typeof value==="number")
       return context?.source ?? (Number.isSafeInteger(value)?String(value):undefined)
     return value
   })

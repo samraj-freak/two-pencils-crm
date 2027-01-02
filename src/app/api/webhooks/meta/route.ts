@@ -62,7 +62,12 @@ async function processMessage(org:string,m:Incoming) {
     const result=await res.json()
     if(res.ok){
       id=ig?result.message_id:result.messages?.[0]?.id
-    }else console.warn("Meta reply failed",m.channel,res.status,Number(result?.error?.code),Number(result?.error?.error_subcode))
+    }else if(ig && res.status===401 && Number(result?.error?.code)===190){
+      // Definitive rejection. Allow a new inbound request after credentials are fixed.
+      console.warn("Instagram reply blocked: HTTP 401, token rejected (190)")
+      await update("blocked").throwOnError()
+      return
+    }else console.warn("Meta reply failed",m.channel,res.status,Number(result?.error?.code),Number(result?.error?.error_subcode??0))
   }catch{console.warn("Meta reply delivery uncertain",m.channel)}
   await update(id?"accepted":"failed",id).throwOnError()
 }

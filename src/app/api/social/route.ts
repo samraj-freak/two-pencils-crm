@@ -1,10 +1,27 @@
 import {manager,config,database,failure} from "@/lib/studio-server"
 import {candidates,type Discovery} from "@/lib/social-discovery"
-import {discoverySite,replyIssues} from "@/lib/social"
+import {discoverySite,replyIssues,parseMeta} from "@/lib/social"
 
-export async function GET(){
+export async function GET(req:Request){
   try{
     const org=await manager()
+    if(new URL(req.url).searchParams.get("verify")==="instagram"){
+      const token=process.env.INSTAGRAM_ACCESS_TOKEN?.trim()
+      const account=process.env.INSTAGRAM_ACCOUNT_ID?.trim()
+      const version=process.env.META_GRAPH_VERSION?.trim()
+      if(process.env.META_ORGANISATION_ID!==org || !account || !token || !version || !/^v\d+\.0$/.test(version))
+        throw Error("Check the Instagram account, token, organisation and Graph version in Production.")
+      const res=await fetch("https://graph.instagram.com/"+version+"/me?fields=user_id,username",{
+        headers:{Authorization:"Bearer "+token},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(8000)
+      })
+      const body=parseMeta(await res.text())
+      if(!res.ok){
+        if(Number(body.error?.code)===190)throw Error("Meta rejected this token (190). Replace INSTAGRAM_ACCESS_TOKEN with a fresh Instagram Login token and redeploy.")
+        throw Error("Instagram profile check failed (HTTP "+res.status+"). Check the account and basic profile permission.")
+      }
+      if(String(body.user_id)!==account)throw Error("Could not match the token to INSTAGRAM_ACCOUNT_ID. Verify both belong to the same professional account.")
+      return Response.json({message:"Profile verified for @"+body.username+". Sending permission still requires a DM test."},{headers:{"Cache-Control":"no-store"}})
+    }
     const db=database()
     const cache:Record<string,Discovery>=(await config(org,"socialDiscovery"))?.value || {}
     const data=await candidates(org)
