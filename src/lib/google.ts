@@ -44,7 +44,7 @@ async function tokenError(res: Response) {
   return new Error(`Google token request failed (${res.status}).`);
 }
 
-export function buildGoogleAuthUrl(state: string, requestOrigin?: string): string {
+export function buildGoogleAuthUrl(state: string, requestOrigin?: string, rankings = false): string {
   const { clientId } = googleCredentials();
   const redirectUri = getGoogleRedirectUri(requestOrigin);
 
@@ -58,7 +58,7 @@ export function buildGoogleAuthUrl(state: string, requestOrigin?: string): strin
     response_type: "code",
     access_type: "offline",
     prompt: "consent",
-    scope: GOOGLE_SCOPES.join(" "),
+    scope: (rankings ? [...GOOGLE_SCOPES,"https://www.googleapis.com/auth/webmasters.readonly"] : GOOGLE_SCOPES).join(" "),
     state,
   });
 
@@ -132,6 +132,7 @@ export interface GmailMessageSummary {
   date: string;
   snippet: string;
   direction: "outbound" | "inbound";
+  autoSubmitted:string;
   isBounce: boolean;
   failedRecipient: string | null;
 }
@@ -157,6 +158,7 @@ export async function syncGmailMessages(
   expectedSender = "contact@twopencils.design",
   maxResults = 30,
   pageToken = "",
+  includeAuto = false,
 ) {
   const q = encodeURIComponent(`newer_than:14d -in:drafts -in:chats`);
   const listRes = await fetch(
@@ -191,7 +193,7 @@ export async function syncGmailMessages(
     const isOutbound = singleMailbox(from) === expectedSender.trim().toLowerCase();
     const {system, isBounce, failedRecipient} = deliveryReport(from, subject, getHeader(headers, "X-Failed-Recipients"));
     if (system && !isBounce) return;
-    if (!isOutbound && /^auto-/i.test(getHeader(headers, "Auto-Submitted")) && !isBounce) return;
+    if (!includeAuto && !isOutbound && /^auto-/i.test(getHeader(headers, "Auto-Submitted")) && !isBounce) return;
     results.push({
       id: msg.id,
       threadId: msg.threadId,
@@ -202,6 +204,7 @@ export async function syncGmailMessages(
       snippet: msg.snippet ?? "",
       direction: isOutbound ? "outbound" : "inbound",
       isBounce,
+      autoSubmitted:getHeader(headers,"Auto-Submitted"),
       failedRecipient,
     });
   }

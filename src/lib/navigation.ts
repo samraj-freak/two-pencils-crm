@@ -54,6 +54,9 @@ export const SIDEBAR_SECTIONS: NavSection[] = [
     title: "MAIN",
     items: [
       { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, keywords: ["home", "overview", "kpi"] },
+      { label: "Sales workspace", href: "/sales", icon: Handshake, keywords: ["timeline","duplicates","calls","WhatsApp"] },
+      { label: "Studio operations", href: "/studio", icon: FolderKanban, keywords: ["portal","approvals","retainer","freelancers","renewals"] },
+      { label: "Site & sync health", href: "/monitor", icon: Globe, keywords: ["ranking","SEO","blog","automation"] },
       { label: "Jarvis AI", href: "/jarvis", icon: Sparkles, keywords: ["assistant", "ai", "chat", "briefing"] },
       { label: "Notifications", href: "/notifications", icon: Bell, keywords: ["alerts", "updates"] },
     ],

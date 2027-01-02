@@ -37,7 +37,7 @@ export async function GET(req: NextRequest) {
 
   const sig = signOAuthState(payloadB64);
   const state = `${payloadB64}.${sig}`;
-  const authUrl = buildGoogleAuthUrl(state, req.nextUrl.origin);
+  const authUrl = buildGoogleAuthUrl(state, req.nextUrl.origin, req.nextUrl.searchParams.get("rankings")==="1");
 
   const res = NextResponse.json({ authUrl });
   res.cookies.set("tp_google_oauth_nonce", nonce, {

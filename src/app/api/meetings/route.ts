@@ -14,7 +14,7 @@ const MEETING_UPDATE_FIELDS = [
   "start_at",
   "end_at",
   "status",
-  "notes",
+  "outcome_notes",
   "assigned_to",
 ] as const;
 

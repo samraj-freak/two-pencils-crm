@@ -38,7 +38,7 @@ export async function GET() {
 
   const [orgRes, settingsRes] = await Promise.all([
     supabase.from("organisations").select("*").eq("id", organisationId).single(),
-    supabase.from("settings").select("*").eq("organisation_id", organisationId),
+    supabase.from("settings").select("*").eq("organisation_id", organisationId).not("key","like","studio.%"),
   ]);
 
   return NextResponse.json({
@@ -67,6 +67,7 @@ export async function PATCH(req: NextRequest) {
     }
   }
 
+  if (String(body.settingKey).startsWith("studio.")) return NextResponse.json({error:"Reserved key"},{status:403});
   if (body.settingKey && body.settingValue !== undefined) {
     const { error } = await supabase
       .from("settings")

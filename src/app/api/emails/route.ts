@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     messages: (msgRes.data ?? []).map(m => m.delivery_evidence?.delivery_status === "delayed"
-      ? {...m, status:"delayed"} : m),
+      ? {...m, status:"delayed"} : m.reply_sentiment==="auto_reply"?{...m,status:"automatic"}:m),
     campaigns: campRes.data ?? [],
     suppressionList: suppRes.data ?? [],
     sendingControl: settingRes.data?.value ?? {
