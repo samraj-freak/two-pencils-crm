@@ -1,6 +1,14 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import {profiles,incoming,intent,discoverySite} from "../src/lib/social.ts"
+import {profiles,incoming,intent,discoverySite,parseMeta,instagramStatus} from "../src/lib/social.ts"
+
+test("retain exact numeric Instagram IDs and reject a different account",()=>{
+ const body=parseMeta('{"object":"instagram","entry":[{"id":17841400000000001,"messaging":[{"recipient":{"id":"17841400000000001"},"sender":{"id":123456},"timestamp":123,"message":{"mid":"m","text":"Hi"}}]}]}')
+ assert.equal(incoming(body,"17841400000000001").length,1)
+ assert.equal(incoming(body,"17841400000000000").length,0)
+ assert.equal(instagramStatus(body,"17841400000000000"),"entry_id_mismatch")
+ assert.equal(instagramStatus(body),"instagram_id_missing")
+})
 
 test("prefer explicit websites and exclude personal mail hosts",()=>{
  assert.equal(discoverySite({business_email:"a@gmail.com"}),"")

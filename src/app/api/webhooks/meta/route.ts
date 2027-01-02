@@ -1,6 +1,6 @@
 import {createHmac} from "node:crypto"
 import {database,matches} from "@/lib/studio-server"
-import {incoming,intent,type Incoming} from "@/lib/social"
+import {incoming,intent,parseMeta,instagramStatus,type Incoming} from "@/lib/social"
 import {normalisePhone} from "@/lib/domain"
 
 export function GET(req:Request) {
@@ -25,8 +25,9 @@ async function processMessage(org:string,m:Incoming) {
     ...base,provider_id:m.id,received_at:new Date(m.time).toISOString(),message:m.text.slice(0,4096),
     state:kind==="stop"?"stop":"review"
   }).select("id").single()
-  if(error?.code==="23505") return
+  if(error?.code==="23505"){console.info("Meta webhook: duplicate");return}
   if(error) throw error
+  console.info("Meta webhook: stored",m.channel)
   if(!enabled || kind!=="enquiry" || age<0 || age>900000) return
   const {data:prior}=await db.from("social_events").select("state").match(base)
     .or("state.eq.stop,and(state.in.(claimed,accepted,failed),received_at.gte."+new Date(Date.now()-86400000).toISOString()+")")
@@ -73,7 +74,10 @@ export async function POST(req:Request) {
   const signature="sha256="+createHmac("sha256",secret).update(raw).digest("hex")
   if(!matches(signature,req.headers.get("x-hub-signature-256")||"")) return new Response(null,{status:403})
   try{
-    const events=incoming(JSON.parse(raw.toString()),process.env.INSTAGRAM_ACCOUNT_ID,process.env.WHATSAPP_PHONE_NUMBER_ID)
+    const body=parseMeta(raw.toString())
+    const account=process.env.INSTAGRAM_ACCOUNT_ID?.trim()
+    const events=incoming(body,account,process.env.WHATSAPP_PHONE_NUMBER_ID?.trim())
+    if(!events.length)console.info("Meta webhook: skipped",instagramStatus(body,account))
     for(const event of events.sort((a,b)=>Number(intent(b.text)==="stop")-Number(intent(a.text)==="stop")))
       await processMessage(org,event)
     return Response.json({ok:true})

@@ -45,6 +45,29 @@ type Entry = {
   messaging?: {sender:{id:string};recipient:{id:string};timestamp:number;message?:{mid:string;text?:string;is_echo?:boolean;is_deleted?:boolean}}[]
   changes?: {value?:{metadata?:{phone_number_id:string};messages?:{from:string;id:string;timestamp:string;type:string;text?:{body:string}}[]}}[]
 }
+export function parseMeta(raw:string) {
+  // Preserve long unquoted IDs before JavaScript rounds them to a Number.
+  return JSON.parse(raw,(key:string,value:unknown,context?:{source?:string})=>{
+    if((key==="id" || key==="mid") && typeof value==="number")
+      return context?.source ?? (Number.isSafeInteger(value)?String(value):undefined)
+    return value
+  })
+}
+
+export function instagramStatus(body:{object:string;entry?:Entry[]},account?:string){
+  if(body.object!=="instagram")return "other_object"
+  if(!account)return "instagram_id_missing"
+  const entries=(body.entry||[]).filter(e=>e.id===account)
+  if(!entries.length)return "entry_id_mismatch"
+  const messages=entries.flatMap(e=>e.messaging||[])
+  if(!messages.length)return "no_messaging_events"
+  const addressed=messages.filter(m=>m.recipient?.id===account)
+  if(!addressed.length)return "recipient_id_mismatch"
+  if(addressed.every(m=>m.message?.is_echo || m.sender?.id===account))return "echo"
+  if(!addressed.some(m=>m.message?.text))return "no_text"
+  return "filtered_message"
+}
+
 export function incoming(body:{object:string;entry?:Entry[]}, ig?:string, wa?:string) {
   const result:Incoming[]=[]
   for (const entry of body.entry || []) {
