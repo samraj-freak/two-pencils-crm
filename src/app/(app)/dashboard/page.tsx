@@ -20,6 +20,7 @@ import {
   Users,
   UserPlus,
   Mail,
+  MessageCircle,
   Handshake,
   ThumbsUp,
   Star,
@@ -76,6 +77,7 @@ const EMPTY_DATA: DashboardPayload = {
   range: "30d",
   kpis: {
     totalLeads: 0, newLeadsToday: 0, coldEmailsSentToday: 0, whiteLabelEmailsSentToday: 0,
+    coldDmsToday: 0, coldDmsTotal: 0,
     positiveReplies: 0, interestedProspects: 0, meetingsBooked: 0, pendingFollowUps: 0,
     quotationsSent: 0, quotationsAccepted: 0, activeClients: 0, activeProjects: 0,
     monthlyRevenue: 0, outstandingPayments: 0, expectedPipelineValue: 0, conversionRate: null,
@@ -127,6 +129,7 @@ export default function DashboardPage() {
     { label: "New Leads Today", value: k.newLeadsToday ?? 0, icon: UserPlus, href: "/leads?sort=created_at&dir=desc" },
     { label: "Cold Emails Today", value: `${k.coldEmailsSentToday ?? 0} / 20`, subtext: "Daily direct target", icon: Mail, href: "/cold-emails", accent: true },
     { label: "White-Label Today", value: `${k.whiteLabelEmailsSentToday ?? 0} / 5`, subtext: "Agency target", icon: Handshake, href: "/white-label" },
+    { label: "Insta / WA Cold DMs", value: k.coldDmsToday ?? 0, subtext: `${k.coldDmsTotal ?? 0} total logged`, icon: MessageCircle, href: "/cold-dms", accent: true },
     { label: "Positive Replies", value: k.positiveReplies ?? 0, icon: ThumbsUp, href: "/cold-emails?filter=positive" },
     { label: "Interested Prospects", value: k.interestedProspects ?? 0, icon: Star, href: "/leads?status=interested" },
     { label: "Meetings Booked", value: k.meetingsBooked ?? 0, icon: CalendarCheck, href: "/meetings" },

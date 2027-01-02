@@ -67,6 +67,7 @@ export async function GET(req: NextRequest) {
     projectsRes,
     invoicesRes,
     paymentsRes,
+    coldDmsRes,
   ] = await Promise.all([
     supabase.from("leads").select("id, business_name, status, lead_source, city, industry, estimated_value, priority, lead_score, is_white_label, created_at, next_follow_up_at").eq("organisation_id", organisationId).is("deleted_at", null),
     supabase.from("email_messages").select("id, lead_id, direction, campaign_type, status, sent_at, created_at, reply_sentiment, delivery_evidence").eq("organisation_id", organisationId),
@@ -77,6 +78,7 @@ export async function GET(req: NextRequest) {
     supabase.from("projects").select("id, name, stage, service_category, deadline, budget").eq("organisation_id", organisationId).is("deleted_at", null),
     supabase.from("invoices").select("id, invoice_number, recipient_company, recipient_name, status, grand_total, paid_amount, balance_due, due_date, issue_date").eq("organisation_id", organisationId).is("deleted_at", null),
     supabase.from("payments").select("id, amount, payment_date").eq("organisation_id", organisationId),
+    supabase.from("cold_dms").select("id, channel, status, sent_at, created_at").eq("organisation_id", organisationId),
   ]);
 
   const leads = leadsRes.data ?? [];
@@ -88,6 +90,7 @@ export async function GET(req: NextRequest) {
   const projects = projectsRes.data ?? [];
   const invoices = invoicesRes.data ?? [];
   const payments = paymentsRes.data ?? [];
+  const coldDms = coldDmsRes.data ?? [];
 
   const inRange = (iso?: string | null) => {
     if (!iso) return false;
@@ -106,6 +109,10 @@ export async function GET(req: NextRequest) {
   const whiteLabelSentToday = emails.filter(
     (e) => e.direction === "outbound" && e.campaign_type === "white_label" && isToday(e.sent_at || e.created_at)
   ).length;
+  const coldDmsToday = coldDms.filter(
+    (d) => d.status !== "draft" && isToday(d.sent_at || d.created_at)
+  ).length;
+  const coldDmsTotal = coldDms.filter((d) => d.status !== "draft").length;
 
   const uniqueContacted = new Set(
     emails.filter((e) => e.direction === "outbound" && e.lead_id).map((e) => e.lead_id)
@@ -239,6 +246,8 @@ export async function GET(req: NextRequest) {
       newLeadsToday: leads.filter((l) => isToday(l.created_at)).length,
       coldEmailsSentToday: coldSentToday,
       whiteLabelEmailsSentToday: whiteLabelSentToday,
+      coldDmsToday,
+      coldDmsTotal,
       positiveReplies: uniquePositiveReplies,
       interestedProspects: leads.filter((l) => l.status === "interested").length,
       meetingsBooked: meetings.filter((m) => m.status !== "cancelled").length,

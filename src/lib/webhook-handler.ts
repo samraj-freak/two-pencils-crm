@@ -12,6 +12,7 @@ export type WebhookKind =
   | "email-bounced"
   | "meeting"
   | "follow-up"
+  | "cold-dm"
   | "automation-status";
 
 export async function handleWebhook(req: NextRequest, kind: WebhookKind) {
@@ -251,6 +252,47 @@ export async function handleWebhook(req: NextRequest, kind: WebhookKind) {
         .single();
       if (error) throw error;
       result = { followUp: fu };
+    } else if (kind === "cold-dm") {
+      const leadName = String(payload.lead_name || payload.business_name || "").trim();
+      if (!leadName) throw new Error("lead_name is required for cold-dm webhook.");
+      const channel = payload.channel === "instagram" ? "instagram" : "whatsapp";
+      const nPhone = normalisePhone((payload.phone || payload.whatsapp) as string | undefined);
+      let matchedLeadId: string | null = null;
+      if (nPhone) {
+        const { data: leadMatch } = await supabase
+          .from("leads")
+          .select("id")
+          .eq("organisation_id", orgId)
+          .eq("normalised_phone", nPhone)
+          .is("deleted_at", null)
+          .maybeSingle();
+        if (leadMatch?.id) matchedLeadId = leadMatch.id;
+      }
+      const dmStatus = String(payload.status || "sent");
+      const isReplied = ["replied", "positive_reply", "negative_reply", "interested", "meeting_booked", "converted"].includes(dmStatus);
+      const { data: dm, error } = await supabase
+        .from("cold_dms")
+        .insert({
+          organisation_id: orgId,
+          lead_id: matchedLeadId,
+          channel,
+          lead_name: leadName,
+          business_name: (payload.business_name as string) || null,
+          phone: (payload.phone as string) || (payload.whatsapp as string) || null,
+          instagram_handle: (payload.instagram_handle as string) || null,
+          industry: (payload.industry as string) || null,
+          city: (payload.city as string) || null,
+          status: dmStatus,
+          message_text: (payload.message_text as string) || null,
+          notes: (payload.notes as string) || null,
+          source: "webhook",
+          sent_at: dmStatus === "draft" ? null : new Date().toISOString(),
+          replied_at: isReplied ? new Date().toISOString() : null,
+        })
+        .select("id")
+        .single();
+      if (error) throw error;
+      result = { dm, matchedLeadId };
     } else if (kind === "automation-status") {
       const { data: run, error } = await supabase
         .from("automation_runs")
