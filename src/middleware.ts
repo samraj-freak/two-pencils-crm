@@ -5,6 +5,7 @@ import { getSupabasePublicKey, getSupabaseUrl, isSupabaseConfigured } from "@/li
 const PUBLIC_PATHS = [
   "/login",
   "/reset-password",
+  "/set-password",
   "/setup",
   "/q/",
   "/api/health",

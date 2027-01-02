@@ -22,6 +22,16 @@ function LoginContent() {
   const [supabaseReady, setSupabaseReady] = React.useState<boolean | null>(null);
 
   React.useEffect(() => {
+    if (
+      typeof window !== "undefined" &&
+      window.location.hash &&
+      (window.location.hash.includes("type=invite") ||
+        window.location.hash.includes("type=recovery") ||
+        window.location.hash.includes("access_token="))
+    ) {
+      window.location.replace(`/set-password${window.location.search}${window.location.hash}`);
+      return;
+    }
     fetch("/api/health")
       .then((r) => r.json())
       .then((d) => setSupabaseReady(Boolean(d.services?.supabase?.configured)))

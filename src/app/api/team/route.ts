@@ -81,8 +81,10 @@ export async function POST(req: NextRequest) {
     }
     authUserId = created.user.id;
   } else {
+    const appOrigin = (process.env.NEXT_PUBLIC_APP_URL || req.nextUrl.origin).replace(/\/$/, "");
     const { data: invited, error: inviteErr } = await admin.auth.admin.inviteUserByEmail(email, {
       data: { full_name: fullName },
+      redirectTo: `${appOrigin}/set-password`,
     });
     if (inviteErr || !invited.user) {
       return NextResponse.json({ error: inviteErr?.message || "Failed to invite user." }, { status: 400 });
