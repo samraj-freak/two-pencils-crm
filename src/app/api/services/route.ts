@@ -91,5 +91,25 @@ export async function PATCH(req: NextRequest) {
     .single();
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  await logAuditEvent(auth.ctx, "service.updated", "service", id, patch);
   return NextResponse.json({ service: data });
+}
+
+export async function DELETE(req: NextRequest) {
+  const auth = await requireAuth(["super_admin", "founder", "manager"]);
+  if (!auth.ok) return auth.response;
+  const { supabase, organisationId } = auth.ctx;
+
+  const id = req.nextUrl.searchParams.get("id");
+  if (!id) return NextResponse.json({ error: "Service ID required." }, { status: 400 });
+
+  const { error } = await supabase
+    .from("services")
+    .delete()
+    .eq("id", id)
+    .eq("organisation_id", organisationId);
+
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  await logAuditEvent(auth.ctx, "service.deleted", "service", id);
+  return NextResponse.json({ ok: true });
 }
